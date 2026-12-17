@@ -377,6 +377,10 @@ pub struct SftpPanel {
     label: SharedString,
     focus_handle: FocusHandle,
     path: String,
+    /// Monotonic generation for in-flight `read_dir` requests. Only the most
+    /// recently issued refresh may apply its result, so a stale response
+    /// from an earlier directory cannot overwrite the current listing.
+    read_dir_seq: u64,
     table_state: Entity<TableState<FileTableDelegate>>,
     status: String,
     transfers: Vec<Transfer>,
@@ -425,6 +429,7 @@ impl SftpPanel {
             label: label.into(),
             focus_handle: cx.focus_handle(),
             path: ".".to_string(),
+            read_dir_seq: 0,
             table_state,
             status: "Loading…".to_string(),
             transfers: Vec::new(),
@@ -453,11 +458,17 @@ impl SftpPanel {
                 let fin = resolved.trim_end_matches('/').to_string();
                 let fin = if fin.is_empty() { "/".to_string() } else { fin };
                 let _ = this.update(cx, |this, cx| {
-                    if fin != this.path {
-                        this.path = fin;
+                    // Only adopt the resolved home path if the user hasn't
+                    // already navigated somewhere else while it was in
+                    // flight; otherwise this late reply would yank the
+                    // panel back home.
+                    if this.path == "." {
+                        if fin != this.path {
+                            this.path = fin;
+                            this.refresh(cx);
+                        }
+                        cx.notify();
                     }
-                    this.refresh(cx);
-                    cx.notify();
                 });
             }
         })
@@ -527,11 +538,18 @@ impl SftpPanel {
 
     /// Re-list the current directory.
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.read_dir_seq = self.read_dir_seq.wrapping_add(1);
+        let seq = self.read_dir_seq;
         let rx = self.session.sftp_read_dir(self.path.clone());
         let table_state = self.table_state.clone();
         cx.spawn(async move |this, cx| {
             let result = rx.recv_async().await;
             this.update(cx, |this, cx| {
+                // A newer navigation superseded this request — drop the
+                // stale reply rather than overwriting the current listing.
+                if this.read_dir_seq != seq {
+                    return;
+                }
                 match result {
                     Ok(Ok(entries)) => {
                         this.status = format!("{} item(s)", entries.len());
@@ -594,11 +612,52 @@ impl SftpPanel {
         }
     }
 
+    /// Ask the user where to save `name` (native Save dialog, starting in
+    /// the current download directory), then start the file transfer there.
     fn download(&mut self, name: &str, cx: &mut Context<Self>) {
         let remote = remote_join(&self.path, name);
         let display_name = name.to_string();
-        let local = self.download_dir.join(name);
+        let suggested_name = name.to_string();
+        let initial_dir = self.download_dir.clone();
         let session = self.session.clone();
+
+        let rx = cx.prompt_for_new_path(&initial_dir, Some(&suggested_name));
+        cx.spawn(async move |this, cx| {
+            let local = match rx.await {
+                Ok(Ok(Some(local))) => local,
+                // User cancelled the dialog.
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(e)) => {
+                    log::error!("failed to open save dialog for {display_name}: {e}");
+                    return;
+                }
+            };
+            this.update(cx, |this, cx| {
+                this.start_download(remote, local, display_name, session, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Push a queued download row for `local` and stream `remote` into it.
+    fn start_download(
+        &mut self,
+        remote: String,
+        local: PathBuf,
+        display_name: String,
+        session: Arc<SshSession>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(parent) = local.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                log::warn!("failed to create download directory {}: {e}", parent.display());
+            } else {
+                self.download_dir = parent.to_path_buf();
+            }
+        }
 
         let placeholder_ix = self.transfers.len();
         self.transfers.push(Transfer {
@@ -614,8 +673,6 @@ impl SftpPanel {
             local_path: local.clone(),
         });
         cx.notify();
-
-        let _ = std::fs::create_dir_all(&self.download_dir);
 
         cx.spawn(async move |this, cx| {
             let hrx = session.sftp_download(remote, local.clone());
@@ -677,16 +734,60 @@ impl SftpPanel {
         }
     }
 
-    /// Mirrors `download`, but for a directory entry: downloads the whole
-    /// remote subtree into `self.download_dir.join(name)` via
-    /// `sftp_download_dir`. The resulting `Transfer` row shows aggregate
-    /// progress across every file in the tree (see
-    /// `TransferEvent::DoneWithFailures` for the partial-failure case).
+    /// Ask the user which folder to download the remote directory into, then
+    /// fetch the whole subtree into `<chosen>/<name>` via `sftp_download_dir`.
+    /// The resulting `Transfer` row shows aggregate progress across every
+    /// file in the tree (see `TransferEvent::DoneWithFailures` for the
+    /// partial-failure case).
     fn download_dir_entry(&mut self, name: &str, cx: &mut Context<Self>) {
         let remote = remote_join(&self.path, name);
         let display_name = name.to_string();
-        let local = self.download_dir.join(name);
         let session = self.session.clone();
+
+        let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            let dest_dir = match rx.await {
+                Ok(Ok(Some(paths))) => match paths.into_iter().next() {
+                    Some(path) => path,
+                    None => return,
+                },
+                // User cancelled the dialog.
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(e)) => {
+                    log::error!("failed to open folder picker for {display_name}: {e}");
+                    return;
+                }
+            };
+            let local = dest_dir.join(&display_name);
+            this.update(cx, |this, cx| {
+                this.start_download_dir(remote, local, display_name, dest_dir, session, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Push a queued download row for the directory transfer and stream the
+    /// remote subtree into `local`.
+    fn start_download_dir(
+        &mut self,
+        remote: String,
+        local: PathBuf,
+        display_name: String,
+        dest_dir: PathBuf,
+        session: Arc<SshSession>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(e) = std::fs::create_dir_all(&dest_dir) {
+            log::warn!("failed to create download directory {}: {e}", dest_dir.display());
+        } else {
+            self.download_dir = dest_dir;
+        }
 
         let placeholder_ix = self.transfers.len();
         self.transfers.push(Transfer {
@@ -702,8 +803,6 @@ impl SftpPanel {
             local_path: local.clone(),
         });
         cx.notify();
-
-        let _ = std::fs::create_dir_all(&self.download_dir);
 
         cx.spawn(async move |this, cx| {
             let hrx = session.sftp_download_dir(remote, local.clone());

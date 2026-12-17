@@ -619,6 +619,7 @@ async fn command_loop(handle: Handle<ClientHandler>, cmd_rx: flume::Receiver<Ses
     // `Arc<SftpSession>` and drop the lock before the task starts.
     let sftp_slot: Arc<tokio::sync::Mutex<Option<Arc<SftpSession>>>> =
         Arc::new(tokio::sync::Mutex::new(None));
+    let open_lock: Arc<tokio::sync::Mutex<()>> = Arc::new(tokio::sync::Mutex::new(()));
 
     // Periodic keepalive so a long-idle connection (e.g. the shell tab
     // sitting in an interactive nested `ssh` session on the remote, with
@@ -655,29 +656,26 @@ async fn command_loop(handle: Handle<ClientHandler>, cmd_rx: flume::Receiver<Ses
                 }
             },
             SessionCmd::Sftp(request) => {
-                // Ensure the SFTP session is open. If it isn't yet, drop the
-                // lock before the (potentially slow) `open_sftp` await, then
-                // re-acquire to store the result.
-                {
-                    let guard = sftp_slot.lock().await;
-                    if guard.is_none() {
-                        drop(guard);
-                        log::info!("sftp: opening subsystem channel (first use on this connection)");
-                        match open_sftp(&handle).await {
-                            Ok(s) => {
-                                log::info!("sftp: subsystem channel ready");
-                                let mut g = sftp_slot.lock().await;
-                                *g = Some(Arc::new(s));
-                            }
-                            Err(e) => {
-                                log::error!("sftp: open failed: {e:#}");
-                                reply_sftp_error(request, anyhow!("open sftp failed: {e}"));
-                                continue;
-                            }
+                // Run each SFTP request in its own task: a slow directory
+                // listing (or one waiting out the SFTP request timeout) must
+                // not block the command loop, otherwise every later
+                // navigation/transfer request queues behind it and the SFTP
+                // panel appears frozen. `ensure_sftp` serializes first-time
+                // subsystem channel setup.
+                let handle = handle.clone();
+                let sftp_slot = sftp_slot.clone();
+                let open_lock = open_lock.clone();
+                tokio::spawn(async move {
+                    let sftp = match ensure_sftp(&handle, &sftp_slot, &open_lock).await {
+                        Ok(sftp) => sftp,
+                        Err(e) => {
+                            log::error!("sftp: {e:#}");
+                            reply_sftp_error(request, e);
+                            return;
                         }
-                    }
-                }
-                service_sftp(&sftp_slot, request).await;
+                    };
+                    service_sftp(handle, open_lock, sftp_slot, sftp, request).await;
+                });
             }
             SessionCmd::Exec { command, reply } => {
                 // Long-running-ish (network round-trip); spawn so the
@@ -818,58 +816,102 @@ async fn open_sftp(handle: &Handle<ClientHandler>) -> Result<SftpSession> {
     Ok(sftp)
 }
 
-async fn service_sftp(
+async fn ensure_sftp(
+    handle: &Arc<Handle<ClientHandler>>,
     sftp_slot: &Arc<tokio::sync::Mutex<Option<Arc<SftpSession>>>>,
+    open_lock: &tokio::sync::Mutex<()>,
+) -> Result<Arc<SftpSession>> {
+    {
+        let guard = sftp_slot.lock().await;
+        if let Some(sftp) = guard.clone() {
+            return Ok(sftp);
+        }
+    }
+
+    // Serialize first-use/open-after-invalidation so concurrent requests
+    // don't each open their own subsystem channel.
+    let _open_guard = open_lock.lock().await;
+    {
+        let guard = sftp_slot.lock().await;
+        if let Some(sftp) = guard.clone() {
+            return Ok(sftp);
+        }
+    }
+
+    log::info!("sftp: opening subsystem channel (first use on this connection)");
+    // Bound the channel-open + subsystem-handshake + INIT exchange. Without
+    // this, a stalled server can wedge every SFTP request on this
+    // connection forever.
+    let opened = tokio::time::timeout(std::time::Duration::from_secs(15), open_sftp(handle))
+        .await
+        .map_err(|_| anyhow!("open sftp failed: timed out"))?
+        .map_err(|e| anyhow!("open sftp failed: {e}"))?;
+    log::info!("sftp: subsystem channel ready");
+    let sftp = Arc::new(opened);
+    *sftp_slot.lock().await = Some(sftp.clone());
+    Ok(sftp)
+}
+
+async fn service_sftp(
+    handle: Arc<Handle<ClientHandler>>,
+    open_lock: Arc<tokio::sync::Mutex<()>>,
+    sftp_slot: Arc<tokio::sync::Mutex<Option<Arc<SftpSession>>>>,
+    sftp: Arc<SftpSession>,
     request: SftpRequest,
 ) {
     match request {
         SftpRequest::ReadDir { path, reply } => {
-            // ReadDir stays synchronous (it's a quick metadata call and the
-            // panel depends on the reply to know it's done). We hold the
-            // lock just long enough to clone out an `Arc<SftpSession>`.
-            let sftp = {
-                let g = sftp_slot.lock().await;
-                match g.clone() {
-                    Some(s) => s,
-                    None => {
-                        let _ = reply.send(Err(anyhow!("sftp session not initialized")));
-                        return;
-                    }
-                }
-            };
             log::info!("sftp: read_dir {path:?}");
-            let result = sftp_read_dir(&sftp, &path).await;
+            let mut result = sftp_read_dir(&sftp, &path).await;
+            if let Err(e) = &result {
+                log::error!("sftp: read_dir {path:?} failed: {e:#}");
+                invalidate_sftp_if_dead(&sftp_slot, &sftp, e).await;
+            }
+            // Retry once on a fresh subsystem channel so a single dead or
+            // timed-out cached session doesn't make the user click again.
+            if result.as_ref().err().is_some_and(is_sftp_session_dead)
+                && let Ok(fresh) = ensure_sftp(&handle, &sftp_slot, &open_lock).await
+            {
+                result = sftp_read_dir(&fresh, &path).await;
+                if let Err(e) = &result {
+                    log::error!("sftp: read_dir {path:?} retry failed: {e:#}");
+                    invalidate_sftp_if_dead(&sftp_slot, &fresh, e).await;
+                }
+            }
             match &result {
                 Ok(entries) => log::info!("sftp: read_dir {path:?} -> {} entries", entries.len()),
-                Err(e) => {
-                    log::error!("sftp: read_dir {path:?} failed: {e:#}");
-                    invalidate_sftp_if_dead(sftp_slot, e).await;
-                }
+                Err(e) => log::error!("sftp: read_dir {path:?} failed: {e:#}"),
             }
             let _ = reply.send(result);
         }
         SftpRequest::Realpath { path, reply } => {
-            // Same lock-and-clone pattern as ReadDir — short call, inline.
-            let sftp = {
-                let g = sftp_slot.lock().await;
-                match g.clone() {
-                    Some(s) => s,
-                    None => {
-                        let _ = reply.send(Err(anyhow!("sftp session not initialized")));
-                        return;
-                    }
-                }
-            };
             log::info!("sftp: realpath {path:?}");
-            match sftp.canonicalize(&path).await {
+            let mut result: Result<String> = sftp
+                .canonicalize(&path)
+                .await
+                .map_err(|e| anyhow!("realpath {path:?}: {e}"));
+            if let Err(e) = &result {
+                log::error!("sftp: realpath {path:?} failed: {e:#}");
+                invalidate_sftp_if_dead(&sftp_slot, &sftp, e).await;
+            }
+            if result.as_ref().err().is_some_and(is_sftp_session_dead)
+                && let Ok(fresh) = ensure_sftp(&handle, &sftp_slot, &open_lock).await
+            {
+                result = sftp
+                    .canonicalize(&path)
+                    .await
+                    .map_err(|e| anyhow!("realpath {path:?}: {e}"));
+                if let Err(e) = &result {
+                    log::error!("sftp: realpath {path:?} retry failed: {e:#}");
+                    invalidate_sftp_if_dead(&sftp_slot, &fresh, e).await;
+                }
+            }
+            match result {
                 Ok(resolved) => {
                     log::info!("sftp: realpath {path:?} -> {resolved:?}");
                     let _ = reply.send(Ok(resolved));
                 }
-                Err(e) => {
-                    log::error!("sftp: realpath {path:?} failed: {e:#}");
-                    let err = anyhow!("realpath {path:?}: {e}");
-                    invalidate_sftp_if_dead(sftp_slot, &err).await;
+                Err(err) => {
                     let _ = reply.send(Err(err));
                 }
             }
@@ -891,22 +933,7 @@ async fn service_sftp(
             // `handle.events`.
             let (events_tx, events_rx) = flume::unbounded::<TransferEvent>();
             let _ = reply.send(TransferHandle { id, events: events_rx });
-            let sftp_slot = sftp_slot.clone();
             tokio::spawn(async move {
-                let sftp = {
-                    let g = sftp_slot.lock().await;
-                    match g.clone() {
-                        Some(s) => s,
-                        None => {
-                            let _ = events_tx.send(TransferEvent::Failed {
-                                error: "sftp session not initialized".into(),
-                            });
-                            cancels.lock().unwrap().remove(&id);
-                            pauses.lock().unwrap().remove(&id);
-                            return;
-                        }
-                    }
-                };
                 let total = match sftp.open(&remote).await {
                     Ok(f) => f.metadata().await.map(|m| m.size.unwrap_or(0)),
                     Err(e) => {
@@ -941,7 +968,7 @@ async fn service_sftp(
                         let _ = events_tx.send(TransferEvent::Cancelled { transferred });
                     }
                     Err(e) => {
-                        invalidate_sftp_if_dead(&sftp_slot, &e).await;
+                        invalidate_sftp_if_dead(&sftp_slot, &sftp, &e).await;
                         let _ = events_tx.send(TransferEvent::Failed {
                             error: format!("{e:#}"),
                         });
@@ -963,22 +990,7 @@ async fn service_sftp(
         } => {
             let (events_tx, events_rx) = flume::unbounded::<TransferEvent>();
             let _ = reply.send(TransferHandle { id, events: events_rx });
-            let sftp_slot = sftp_slot.clone();
             tokio::spawn(async move {
-                let sftp = {
-                    let g = sftp_slot.lock().await;
-                    match g.clone() {
-                        Some(s) => s,
-                        None => {
-                            let _ = events_tx.send(TransferEvent::Failed {
-                                error: "sftp session not initialized".into(),
-                            });
-                            cancels.lock().unwrap().remove(&id);
-                            pauses.lock().unwrap().remove(&id);
-                            return;
-                        }
-                    }
-                };
                 // For uploads, total = local file size (the data we'll push).
                 let total = match tokio::fs::metadata(&local).await {
                     Ok(m) => m.len(),
@@ -1002,7 +1014,7 @@ async fn service_sftp(
                         let _ = events_tx.send(TransferEvent::Cancelled { transferred });
                     }
                     Err(e) => {
-                        invalidate_sftp_if_dead(&sftp_slot, &e).await;
+                        invalidate_sftp_if_dead(&sftp_slot, &sftp, &e).await;
                         let _ = events_tx.send(TransferEvent::Failed {
                             error: format!("{e:#}"),
                         });
@@ -1024,26 +1036,11 @@ async fn service_sftp(
         } => {
             let (events_tx, events_rx) = flume::unbounded::<TransferEvent>();
             let _ = reply.send(TransferHandle { id, events: events_rx });
-            let sftp_slot = sftp_slot.clone();
             tokio::spawn(async move {
-                let sftp = {
-                    let g = sftp_slot.lock().await;
-                    match g.clone() {
-                        Some(s) => s,
-                        None => {
-                            let _ = events_tx.send(TransferEvent::Failed {
-                                error: "sftp session not initialized".into(),
-                            });
-                            cancels.lock().unwrap().remove(&id);
-                            pauses.lock().unwrap().remove(&id);
-                            return;
-                        }
-                    }
-                };
                 let items = match walk_remote_dir(&sftp, &remote, &local).await {
                     Ok(items) => items,
                     Err(e) => {
-                        invalidate_sftp_if_dead(&sftp_slot, &e).await;
+                        invalidate_sftp_if_dead(&sftp_slot, &sftp, &e).await;
                         let _ = events_tx.send(TransferEvent::Failed {
                             error: format!("{e:#}"),
                         });
@@ -1069,26 +1066,11 @@ async fn service_sftp(
         } => {
             let (events_tx, events_rx) = flume::unbounded::<TransferEvent>();
             let _ = reply.send(TransferHandle { id, events: events_rx });
-            let sftp_slot = sftp_slot.clone();
             tokio::spawn(async move {
-                let sftp = {
-                    let g = sftp_slot.lock().await;
-                    match g.clone() {
-                        Some(s) => s,
-                        None => {
-                            let _ = events_tx.send(TransferEvent::Failed {
-                                error: "sftp session not initialized".into(),
-                            });
-                            cancels.lock().unwrap().remove(&id);
-                            pauses.lock().unwrap().remove(&id);
-                            return;
-                        }
-                    }
-                };
                 let items = match walk_local_dir(&sftp, &local, &remote).await {
                     Ok(items) => items,
                     Err(e) => {
-                        invalidate_sftp_if_dead(&sftp_slot, &e).await;
+                        invalidate_sftp_if_dead(&sftp_slot, &sftp, &e).await;
                         let _ = events_tx.send(TransferEvent::Failed {
                             error: format!("{e:#}"),
                         });
@@ -1103,13 +1085,6 @@ async fn service_sftp(
             });
         }
         SftpRequest::Mkdir { path, reply } => {
-            let sftp = match clone_sftp(sftp_slot).await {
-                Ok(s) => s,
-                Err(e) => {
-                    let _ = reply.send(Err(e));
-                    return;
-                }
-            };
             log::info!("sftp: mkdir {path:?}");
             let result = sftp
                 .create_dir(&path)
@@ -1117,18 +1092,11 @@ async fn service_sftp(
                 .map_err(|e| anyhow!("mkdir {path:?}: {e}"));
             if let Err(ref e) = result {
                 log::error!("sftp: mkdir {path:?} failed: {e:#}");
-                invalidate_sftp_if_dead(sftp_slot, e).await;
+                invalidate_sftp_if_dead(&sftp_slot, &sftp, e).await;
             }
             let _ = reply.send(result);
         }
         SftpRequest::CreateFile { path, reply } => {
-            let sftp = match clone_sftp(sftp_slot).await {
-                Ok(s) => s,
-                Err(e) => {
-                    let _ = reply.send(Err(e));
-                    return;
-                }
-            };
             log::info!("sftp: create_file {path:?}");
             // Open with CREATE | WRITE | TRUNCATE then immediately close —
             // that leaves a zero-length file on the remote.
@@ -1141,34 +1109,20 @@ async fn service_sftp(
             };
             if let Err(ref e) = result {
                 log::error!("sftp: create_file {path:?} failed: {e:#}");
-                invalidate_sftp_if_dead(sftp_slot, e).await;
+                invalidate_sftp_if_dead(&sftp_slot, &sftp, e).await;
             }
             let _ = reply.send(result);
         }
         SftpRequest::Remove { path, recursive, reply } => {
-            let sftp = match clone_sftp(sftp_slot).await {
-                Ok(s) => s,
-                Err(e) => {
-                    let _ = reply.send(Err(e));
-                    return;
-                }
-            };
             log::info!("sftp: remove {path:?} recursive={recursive}");
             let result = sftp_remove(&sftp, &path, recursive).await;
             if let Err(ref e) = result {
                 log::error!("sftp: remove {path:?} failed: {e:#}");
-                invalidate_sftp_if_dead(sftp_slot, e).await;
+                invalidate_sftp_if_dead(&sftp_slot, &sftp, e).await;
             }
             let _ = reply.send(result);
         }
         SftpRequest::Rename { old, new, reply } => {
-            let sftp = match clone_sftp(sftp_slot).await {
-                Ok(s) => s,
-                Err(e) => {
-                    let _ = reply.send(Err(e));
-                    return;
-                }
-            };
             log::info!("sftp: rename {old:?} -> {new:?}");
             let result = sftp
                 .rename(old.clone(), new.clone())
@@ -1176,7 +1130,7 @@ async fn service_sftp(
                 .map_err(|e| anyhow!("rename {old:?} -> {new:?}: {e}"));
             if let Err(ref e) = result {
                 log::error!("sftp: rename {old:?} -> {new:?} failed: {e:#}");
-                invalidate_sftp_if_dead(sftp_slot, e).await;
+                invalidate_sftp_if_dead(&sftp_slot, &sftp, e).await;
             }
             let _ = reply.send(result);
         }
@@ -1194,33 +1148,50 @@ async fn service_sftp(
 /// ran `ssh` to a second host from inside an already-open shell tab).
 fn is_sftp_session_dead(e: &anyhow::Error) -> bool {
     let text = e.to_string();
-    text.contains("session closed") || text.contains("Unexpected EOF")
+    text.contains("session closed")
+        || text.contains("Unexpected EOF")
+        || text.ends_with("Timeout")
+        || text.contains("sender dropped")
+        || text.contains("I/O:")
 }
 
 /// Clears the cached SFTP session so the *next* request reopens a fresh
-/// subsystem channel (`command_loop`'s existing "if guard.is_none()"
-/// bootstrap path already does this) instead of reusing a dead one and
-/// failing the same way forever. The request that triggered this still
-/// fails this one time — there's nothing to retroactively recover — but
-/// every subsequent request self-heals.
+/// subsystem channel (`ensure_sftp` already does this) instead of reusing a
+/// dead or timed-out one and failing the same way forever. Only clears the
+/// slot when it still points at the session that actually failed, so a
+/// concurrent request that already opened a replacement is not clobbered.
+/// The request that triggered this still fails this one time — there's
+/// nothing to retroactively recover — but every subsequent request
+/// self-heals.
 async fn invalidate_sftp_if_dead(
     sftp_slot: &Arc<tokio::sync::Mutex<Option<Arc<SftpSession>>>>,
+    failed: &Arc<SftpSession>,
     e: &anyhow::Error,
 ) {
-    if is_sftp_session_dead(e) {
-        log::warn!("sftp: session appears dead ({e:#}), will reopen on next request");
-        *sftp_slot.lock().await = None;
+    if !is_sftp_session_dead(e) {
+        return;
     }
-}
-
-/// Helper: clone out the current `SftpSession` Arc (or return an error
-/// describing the not-yet-initialized case).
-async fn clone_sftp(
-    sftp_slot: &Arc<tokio::sync::Mutex<Option<Arc<SftpSession>>>>,
-) -> Result<Arc<SftpSession>> {
-    let g = sftp_slot.lock().await;
-    g.clone()
-        .ok_or_else(|| anyhow!("sftp session not initialized"))
+    let old = {
+        let mut guard = sftp_slot.lock().await;
+        if guard
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, failed))
+        {
+            guard.take()
+        } else {
+            None
+        }
+    };
+    if let Some(old) = old {
+        log::warn!("sftp: session appears dead ({e:#}), closing it and reopening on next request");
+        // A timeout can also be a single slow directory listing on an
+        // otherwise healthy channel — don't force-close tasks that still
+        // hold this session in that case. Channel-level failures (closed
+        // stream, I/O error) are safe to close immediately.
+        if !e.to_string().ends_with("Timeout") {
+            let _ = old.close().await;
+        }
+    }
 }
 
 /// Recursive remove. If `path` is a file, remove it directly. If it's a
@@ -1756,6 +1727,11 @@ mod tests {
             "realpath \"/home\": Unexpected behavior: session closed"
         )));
         assert!(is_sftp_session_dead(&anyhow!("Unexpected EOF on stream")));
+        assert!(is_sftp_session_dead(&anyhow!("Timeout")));
+        assert!(is_sftp_session_dead(&anyhow!(
+            "read_dir \"/home\": Timeout"
+        )));
+        assert!(is_sftp_session_dead(&anyhow!("I/O: broken pipe")));
     }
 
     #[test]
@@ -1766,6 +1742,11 @@ mod tests {
         )));
         assert!(!is_sftp_session_dead(&anyhow!(
             "remove \"/etc/passwd\": Permission denied"
+        )));
+        // A path merely containing the word "Timeout" is not a transport
+        // failure.
+        assert!(!is_sftp_session_dead(&anyhow!(
+            "read_dir \"/home/Timeout\": No such file or directory"
         )));
     }
 }
