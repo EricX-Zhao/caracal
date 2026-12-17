@@ -7,7 +7,8 @@
 
 use std::borrow::Cow;
 
-use gpui::{AssetSource, Result, SharedString};
+use gpui_kit::assets::Assets as DefaultAssets;
+use gpui_kit::{AssetSource, Result, SharedString};
 
 const LOCAL_ICONS: &[(&str, &[u8])] = &[
     (
@@ -58,7 +59,7 @@ impl AssetSource for CaracalAssets {
         if let Some((_, bytes)) = LOCAL_ICONS.iter().find(|(p, _)| *p == path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
-        gpui_component_assets::Assets::get(path)
+        DefaultAssets::get(path)
             .map(|f| Some(f.data))
             .ok_or_else(|| anyhow::anyhow!("could not find asset at path {:?}", path))
     }
@@ -70,7 +71,7 @@ impl AssetSource for CaracalAssets {
             .filter(|p| p.as_ref().starts_with(path))
             .collect();
         out.extend(
-            gpui_component_assets::Assets::iter()
+            DefaultAssets::iter()
                 .filter(|p| p.starts_with(path))
                 .map(|p| p.into()),
         );

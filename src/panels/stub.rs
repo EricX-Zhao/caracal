@@ -4,11 +4,11 @@
 //! hint so the activity-bar shell looks complete while the real panel is future
 //! work. Purely presentational (CLAUDE.md §1) — no business logic.
 
-use gpui::{
+use gpui_kit::component::ActiveTheme;
+use gpui_kit::{
     App, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, Render,
     Styled, Window, div,
 };
-use gpui_component::ActiveTheme;
 
 use crate::panels::activity_bar::PanelId;
 

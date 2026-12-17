@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use alacritty_terminal::event::Event;
 use alacritty_terminal::vte::ansi::Processor;
-use gpui::{AsyncApp, WeakEntity};
+use gpui_kit::{AsyncApp, WeakEntity};
 
 use crate::terminal::model::SharedTerm;
 use crate::terminal::view::TerminalView;

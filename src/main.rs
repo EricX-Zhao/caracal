@@ -29,12 +29,11 @@ mod workspace;
 
 use std::borrow::Cow;
 
-use gpui::{
-    App, AppContext, Bounds, KeyBinding, SharedString, TitlebarOptions, WindowBounds,
-    WindowDecorations, WindowOptions, point, px, size,
+use gpui_kit::component::{Root, Theme, ThemeMode, ThemeRegistry};
+use gpui_kit::{
+    App, AppContext, Bounds, KeyBinding, SharedString, TaskExt as _, TitlebarOptions,
+    WindowBounds, WindowDecorations, WindowOptions, point, px, size,
 };
-use gpui_component::{Root, Theme, ThemeMode, ThemeRegistry};
-use gpui_platform::application;
 
 use crate::assets::CaracalAssets;
 
@@ -124,9 +123,9 @@ fn main() {
     // Register asset source: upstream lucide icons + our custom SVGs
     // (upload, download, file-plus, folder-plus, refresh-cw, trash-2).
     // Without this, every `Icon::new(..)` renders blank.
-    application().with_assets(CaracalAssets).run(|cx: &mut App| {
-        // Must run before using any gpui-component feature (theme/overlay/etc.).
-        gpui_component::init(cx);
+    gpui_kit::application().with_assets(CaracalAssets).run(|cx: &mut App| {
+        // Must run before using any gpui-kit component feature (theme/overlay/etc.).
+        gpui_kit::init(cx);
         load_bundled_themes(cx);
 
         // Apply the persisted theme by name (defaults to Default Dark if no
@@ -180,6 +179,7 @@ fn main() {
         ];
         key_bindings.extend(panels::keybindings::build_key_bindings(
             &startup_settings.keybindings.overrides,
+            cx,
         ));
         cx.bind_keys(key_bindings);
 
@@ -192,56 +192,56 @@ fn main() {
         }
 
         let bounds = Bounds::centered(None, size(px(900.0), px(600.0)), cx);
-        let main_window = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    focus: true,
-                    // Hides the native titlebar (macOS/Windows) so header.rs's
-                    // own 40px row is the only title bar the user sees.
-                    // `traffic_light_position` only affects macOS (ignored
-                    // elsewhere); it's positioned to land inside that row.
-                    titlebar: Some(TitlebarOptions {
-                        title: None,
-                        appears_transparent: true,
-                        traffic_light_position: Some(point(px(12.0), px(12.0))),
-                    }),
-                    // Requests client-side decorations on Linux/Wayland (per
-                    // that field's own doc comment: "Wayland only... may be
-                    // ignored" elsewhere). This is the sole trigger for
-                    // gpui_component::Root's window_border() to switch from a
-                    // no-op passthrough to real shadow + 8-direction
-                    // resize-edge hit-testing.
-                    window_decorations: Some(WindowDecorations::Client),
-                    ..Default::default()
-                },
-                |window, cx| {
-                    let workspace = cx.new(|cx| Workspace::new(window, cx));
-                    // The window's top-level view must be a gpui-component `Root`
-                    // (provides theme context, overlays, notifications). Don't
-                    // add `.bg(cx.theme().background)` here: `Root::render`
-                    // already paints `cx.theme().tokens.background` fresh every
-                    // frame, but `refine_style` applies our override *after*
-                    // that, permanently baking in whatever color was current at
-                    // this exact construction moment — so any later theme
-                    // toggle would silently stop repainting Root's own
-                    // background (anything without its own explicit `.bg(...)`
-                    // showed this as a stuck stale-theme color).
-                    cx.new(|cx| Root::new(workspace, window, cx))
-                },
-            )
-            .expect("failed to open window");
+        let main_window_task = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                focus: true,
+                // Hides the native titlebar (macOS/Windows) so header.rs's
+                // own 40px row is the only title bar the user sees.
+                // `traffic_light_position` only affects macOS (ignored
+                // elsewhere); it's positioned to land inside that row.
+                titlebar: Some(TitlebarOptions {
+                    title: None,
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(12.0), px(12.0))),
+                }),
+                // Requests client-side decorations on Linux/Wayland (per
+                // that field's own doc comment: "Wayland only... may be
+                // ignored" elsewhere). This is the sole trigger for
+                // gpui-kit component `Root`'s window_border() to switch from a
+                // no-op passthrough to real shadow + 8-direction
+                // resize-edge hit-testing.
+                window_decorations: Some(WindowDecorations::Client),
+                ..Default::default()
+            },
+            |window, cx| {
+                // `on_window_closed` fires for every window (including the
+                // settings window opened by `Workspace::open_settings`),
+                // not just this one — only quit the app when the *main*
+                // window is the one that closed.
+                let main_window_id = window.window_handle().window_id();
+                cx.on_window_closed(move |cx, window_id| {
+                    if window_id == main_window_id {
+                        cx.quit();
+                    }
+                })
+                .detach();
+                cx.activate(true);
 
-        // `on_window_closed` fires for every window (including the settings
-        // window opened by `Workspace::open_settings`), not just this one —
-        // only quit the app when the *main* window is the one that closed.
-        let main_window_id = main_window.window_id();
-        cx.on_window_closed(move |cx, window_id| {
-            if window_id == main_window_id {
-                cx.quit();
-            }
-        })
-        .detach();
-        cx.activate(true);
+                let workspace = cx.new(|cx| Workspace::new(window, cx));
+                // The window's top-level view must be a gpui-kit component `Root`
+                // (provides theme context, overlays, notifications). Don't
+                // add `.bg(cx.theme().background)` here: `Root::render`
+                // already paints `cx.theme().tokens.background` fresh every
+                // frame, but `refine_style` applies our override *after*
+                // that, permanently baking in whatever color was current at
+                // this exact construction moment — so any later theme
+                // toggle would silently stop repainting Root's own
+                // background (anything without its own explicit `.bg(...)`
+                // showed this as a stuck stale-theme color).
+                cx.new(|cx| Root::new(workspace, window, cx))
+            },
+        );
+        main_window_task.detach_and_log_err(cx);
     });
 }

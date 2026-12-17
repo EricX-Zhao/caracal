@@ -3,14 +3,14 @@
 //! live-filterable by substring, with click-to-fill (not execute) on any
 //! row. See docs/superpowers/specs/2026-08-06-command-history-panel-design.md.
 
-use gpui::{
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{ActiveTheme, Sizable};
+use gpui_kit::{
     App, AppContext, ClickEvent, Context, Entity, FocusHandle, Focusable, InteractiveElement,
     IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
     WeakEntity, Window, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::input::{Input, InputState};
-use gpui_component::{ActiveTheme, Sizable};
 
 use crate::command_history;
 use crate::panels::icons::{AppIcon, icon};

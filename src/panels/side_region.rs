@@ -18,7 +18,7 @@
 //! The region's *width* is controlled by the enclosing `h_resizable` group in
 //! `workspace.rs`; this function only produces the region's content.
 
-use gpui::{AnyElement, AnyView, Hsla, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px};
+use gpui_kit::{AnyElement, AnyView, Hsla, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px};
 
 /// Build a side region's content for `view`.
 ///

@@ -14,14 +14,14 @@ use std::time::Instant;
 
 use std::sync::Arc;
 
-use gpui::{
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
+use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::{ActiveTheme, Sizable};
+use gpui_kit::{
     App, Context, FocusHandle, Focusable, IntoElement, ParentElement, Render, SharedString,
     Styled, WeakEntity, Window, div, px,
 };
-use gpui_component::dock::{Panel, PanelEvent};
-use gpui_component::scroll::ScrollableElement;
-use gpui_component::{ActiveTheme, Sizable};
-use gpui_component::button::{Button, ButtonVariants};
 
 use crate::panels::icons::{AppIcon, icon};
 use crate::terminal::ssh::SshSession;
@@ -721,7 +721,7 @@ fn usage_bar(percent: f32, cx: &App) -> impl IntoElement {
                 .h_full()
                 .rounded_sm()
                 .bg(color)
-                .w(gpui::relative(clamped / 100.0)),
+                .w(gpui_kit::relative(clamped / 100.0)),
         )
 }
 
@@ -764,13 +764,15 @@ impl Focusable for MonitorPanel {
     }
 }
 
-impl gpui::EventEmitter<PanelEvent> for MonitorPanel {}
+impl gpui_kit::EventEmitter<PanelEvent> for MonitorPanel {}
 
-impl Panel for MonitorPanel {
+impl BasePanel for MonitorPanel {
     fn panel_name(&self) -> &'static str {
         "MonitorPanel"
     }
+}
 
+impl Panel for MonitorPanel {
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         rust_i18n::t!("Monitor.title", label = self.label.clone())
     }
@@ -807,13 +809,15 @@ impl Focusable for MonitorPlaceholder {
     }
 }
 
-impl gpui::EventEmitter<PanelEvent> for MonitorPlaceholder {}
+impl gpui_kit::EventEmitter<PanelEvent> for MonitorPlaceholder {}
 
-impl Panel for MonitorPlaceholder {
+impl BasePanel for MonitorPlaceholder {
     fn panel_name(&self) -> &'static str {
         "MonitorPlaceholder"
     }
+}
 
+impl Panel for MonitorPlaceholder {
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         rust_i18n::t!("Monitor.placeholder_title")
     }

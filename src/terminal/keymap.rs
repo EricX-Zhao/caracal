@@ -5,7 +5,7 @@
 //! No local echo: the remote/PTY echoes input back.
 
 use alacritty_terminal::term::TermMode;
-use gpui::Keystroke;
+use gpui_kit::Keystroke;
 
 /// Cursor / Home / End keys: SS3 (`ESC O x`) when the terminal is in application
 /// cursor mode (DECCKM), otherwise CSI (`ESC [ x`).
@@ -40,7 +40,7 @@ fn ctrl_byte(c: char) -> Option<u8> {
 /// `ctlseqs.txt`: 2=Shift, 3=Alt, 4=Shift+Alt, 5=Ctrl, 6=Shift+Ctrl,
 /// 7=Alt+Ctrl, 8=Shift+Alt+Ctrl. `None` when no relevant modifier is held,
 /// meaning the plain (unmodified) encoding should be used instead.
-fn xterm_modifier_code(m: &gpui::Modifiers) -> Option<u8> {
+fn xterm_modifier_code(m: &gpui_kit::Modifiers) -> Option<u8> {
     if !(m.shift || m.alt || m.control) {
         return None;
     }
@@ -53,7 +53,7 @@ fn xterm_modifier_code(m: &gpui::Modifiers) -> Option<u8> {
 /// particular is what shell readline (bash/zsh) binds to backward-word /
 /// forward-word -- without this, Ctrl+arrow was indistinguishable from a
 /// plain arrow key and only moved the cursor by one character.
-fn modified_cursor_key(final_byte: u8, m: &gpui::Modifiers, app_cursor: bool) -> Vec<u8> {
+fn modified_cursor_key(final_byte: u8, m: &gpui_kit::Modifiers, app_cursor: bool) -> Vec<u8> {
     match xterm_modifier_code(m) {
         Some(code) => format!("\x1b[1;{code}{}", final_byte as char).into_bytes(),
         None => cursor_key(final_byte, app_cursor),
@@ -215,7 +215,7 @@ pub fn encode_paste(text: &str, mode: TermMode, _src: PastePayload) -> Option<Ve
 #[cfg(test)]
 mod key_tests {
     use super::*;
-    use gpui::{Keystroke, Modifiers};
+    use gpui_kit::{Keystroke, Modifiers};
 
     fn keystroke(key: &str, modifiers: Modifiers) -> Keystroke {
         Keystroke {

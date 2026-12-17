@@ -6,13 +6,13 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::{
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::ActiveTheme;
+use gpui_kit::{
     App, AppContext, ClickEvent, Context, Div, Entity, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
     WeakEntity, Window, div, prelude::FluentBuilder, px, red,
 };
-use gpui_component::input::{Input, InputState};
-use gpui_component::ActiveTheme;
 
 use crate::panels::icons::{AppIcon, icon};
 use crate::quick_commands::{self, ExecutionMode, QuickCommand};

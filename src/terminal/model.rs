@@ -14,7 +14,7 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::Config;
 use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
 
-use gpui::{Hsla, Rgba};
+use gpui_kit::{Hsla, Rgba};
 
 /// Shared handle to the terminal model. Cloned across the GPUI thread, the PTY
 /// feeder thread, and the term listener.

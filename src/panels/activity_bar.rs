@@ -8,12 +8,12 @@
 //! Follow-up (not implemented here): drag-reorder of items across sides, plus
 //! persisting the layout.
 
-use gpui::{
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme, Sizable};
+use gpui_kit::{
     App, Div, InteractiveElement, ParentElement, SharedString, Stateful,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
-use gpui_component::tooltip::Tooltip;
-use gpui_component::{ActiveTheme, Sizable};
 
 use crate::panels::icons::{AppIcon, icon};
 

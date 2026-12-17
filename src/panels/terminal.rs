@@ -7,12 +7,12 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Pixels, Point, Render,
-    Size, Styled, WeakEntity, Window, div, point, px, size,
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode};
+use gpui_kit::{
+    App, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Pixels,
+    Point, Render, Size, Styled, WeakEntity, Window, div, point, px, size,
 };
-use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
-use gpui_component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarShow};
 
 use crate::terminal::model::SharedTerm;
 use crate::terminal::scrollback;
@@ -44,6 +44,15 @@ impl TerminalScrollbarHandle {
 }
 
 impl ScrollbarHandle for TerminalScrollbarHandle {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        let cell_h = self.cell_h.get();
+        let term = self.term.lock();
+        Bounds {
+            origin: point(px(0.0), px(0.0)),
+            size: size(px(0.0), px(term.screen_lines() as f32 * cell_h)),
+        }
+    }
+
     /// gpui's scrollbar sign convention: `0` at the top of content,
     /// increasingly negative toward the bottom.
     fn offset(&self) -> Point<Pixels> {
@@ -202,7 +211,8 @@ impl Render for TerminalPanel {
                 div().absolute().inset_0().child(
                     Scrollbar::vertical(handle)
                         .id("terminal-scrollbar")
-                        .scrollbar_show(ScrollbarShow::Scrolling),
+                        .mode(ScrollbarMode::Scrolling)
+                        .viewport_from_layout(),
                 ),
             )
     }

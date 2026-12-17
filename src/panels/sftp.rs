@@ -29,19 +29,21 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use gpui::{
+use gpui_kit::component::button::{Button, ButtonVariants, DropdownButton};
+use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
+use gpui_kit::component::notification::NotificationType;
+use gpui_kit::component::table::{
+    Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState,
+};
+use gpui_kit::component::{ActiveTheme, Disableable, IconName, Sizable, WindowExt};
+use gpui_kit::{
     App, AppContext, AsyncApp, ClipboardItem, Context, CursorStyle, Entity, FocusHandle,
     Focusable, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
     Subscription, WeakEntity, Window, div, prelude::FluentBuilder, px,
 };
-use gpui_component::button::{Button, ButtonVariants, DropdownButton};
-use gpui_component::dock::{Panel, PanelEvent};
-use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
-use gpui_component::notification::NotificationType;
-use gpui_component::table::{Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState};
-use gpui_component::{ActiveTheme, Disableable, IconName, Sizable, WindowExt};
 
 use crate::panels::icons::{AppIcon, icon};
 use crate::workspace::Workspace;
@@ -736,7 +738,7 @@ impl SftpPanel {
     }
 
     fn upload(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+        let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
@@ -825,7 +827,7 @@ impl SftpPanel {
     /// button/menu item) and uploads the whole subtree via
     /// `sftp_upload_dir`.
     fn upload_dir(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+        let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
@@ -1303,7 +1305,7 @@ impl SftpPanel {
     }
 
     async fn pump_events(
-        this: gpui::WeakEntity<Self>,
+        this: gpui_kit::WeakEntity<Self>,
         id: u64,
         events: flume::Receiver<TransferEvent>,
         cx: &mut AsyncApp,
@@ -1435,13 +1437,15 @@ impl Focusable for SftpPanel {
     }
 }
 
-impl gpui::EventEmitter<PanelEvent> for SftpPanel {}
+impl gpui_kit::EventEmitter<PanelEvent> for SftpPanel {}
 
-impl Panel for SftpPanel {
+impl BasePanel for SftpPanel {
     fn panel_name(&self) -> &'static str {
         "SftpPanel"
     }
+}
 
+impl Panel for SftpPanel {
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         rust_i18n::t!("Sftp.panel_title", label = self.label.clone())
     }
@@ -1467,13 +1471,15 @@ impl Focusable for SftpPlaceholder {
     }
 }
 
-impl gpui::EventEmitter<PanelEvent> for SftpPlaceholder {}
+impl gpui_kit::EventEmitter<PanelEvent> for SftpPlaceholder {}
 
-impl Panel for SftpPlaceholder {
+impl BasePanel for SftpPlaceholder {
     fn panel_name(&self) -> &'static str {
         "SftpPlaceholder"
     }
+}
 
+impl Panel for SftpPlaceholder {
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         SharedString::from("SFTP")
     }
@@ -2183,7 +2189,7 @@ impl SftpPanel {
                             .child(
                                 div()
                                     .h_full()
-                                    .w(gpui::DefiniteLength::Fraction(progress))
+                                    .w(gpui_kit::DefiniteLength::Fraction(progress))
                                     .rounded_sm()
                                     .bg(bar_color),
                             ),
@@ -2304,7 +2310,7 @@ impl SftpPanel {
                     row.into_any_element()
                 }
             });
-            let list: gpui::Stateful<gpui::Div> = div()
+            let list: gpui_kit::Stateful<gpui_kit::Div> = div()
                 .id("sftp-transfer-list")
                 .flex()
                 .flex_col()

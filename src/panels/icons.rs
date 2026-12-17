@@ -14,7 +14,7 @@
 //!   syncBackup(backup)      → Inbox        归档
 //!   sessions(server)        → HardDrive
 
-use gpui_component::{Icon, IconName};
+use gpui_kit::component::{Icon, IconName};
 
 /// 便捷构造：语义图标 → 可作为 `.child(...)` 的 Icon 元素。
 /// 需要控制颜色时 `icon(AppIcon::X).text_color(cx.theme().primary)`。

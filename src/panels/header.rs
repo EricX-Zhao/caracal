@@ -11,13 +11,13 @@
 //! has no dedicated entry point anymore (open a local session from the
 //! 会话 panel instead).
 
-use gpui::{
+use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::{
     App, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Window, WindowButton, WindowButtonLayout,
     div, prelude::FluentBuilder, px,
 };
-use gpui_component::ActiveTheme;
-use gpui_component::tooltip::Tooltip;
 
 use crate::panels::icons::{AppIcon, icon};
 
@@ -104,7 +104,7 @@ fn window_control_button(button: WindowButton, is_maximized: bool, cx: &App) -> 
 /// most desktops only populate one side, but this handles both since
 /// `cx.button_layout()` can report either.
 fn window_control_side(
-    slots: [Option<WindowButton>; gpui::MAX_BUTTONS_PER_SIDE],
+    slots: [Option<WindowButton>; gpui_kit::MAX_BUTTONS_PER_SIDE],
     is_maximized: bool,
     cx: &App,
 ) -> impl IntoElement {

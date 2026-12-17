@@ -7,14 +7,14 @@
 //! stays the single owner/persister of this data, exactly as
 //! `NewConnectionWindow` already treats it.
 
-use gpui::{
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{ActiveTheme, IconName, Sizable, WindowExt, v_flex};
+use gpui_kit::{
     App, AppContext, ClickEvent, Context, Entity, FocusHandle, Focusable, InteractiveElement,
     IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
     WeakEntity, Window, div, transparent_black,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::input::{Input, InputState};
-use gpui_component::{ActiveTheme, IconName, Sizable, WindowExt, v_flex};
 
 use crate::config::SshKeyEntry;
 use crate::panels::sessions::SessionsPanel;
@@ -29,7 +29,7 @@ pub struct SecurityAuthPanel {
     panel: WeakEntity<SessionsPanel>,
     active_tab: AuthTab,
     ssh_keys: Vec<SshKeyEntry>,
-    _sync_sub: gpui::Subscription,
+    _sync_sub: gpui_kit::Subscription,
 }
 
 impl SecurityAuthPanel {
@@ -203,7 +203,7 @@ impl SecurityAuthPanel {
     /// needing to spawn async file-picker work from within an
     /// already-open dialog, which no code in this codebase does yet.
     fn pick_and_add_ssh_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+        let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,

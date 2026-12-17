@@ -2,10 +2,10 @@
 //! `Workspace` is the only strong owner of `TerminalPanel`s; this module
 //! does not hold entities.
 
-use gpui::{
+use gpui_kit::component::{ActiveTheme, StyledExt};
+use gpui_kit::{
     Div, InteractiveElement, ParentElement, Stateful, Styled, div, prelude::FluentBuilder, px,
 };
-use gpui_component::{ActiveTheme, StyledExt};
 
 /// After closing the tab at `closed` in a list of `len` tabs whose current
 /// active index is `active`, the new active index — or `None` if the list
@@ -46,13 +46,13 @@ pub struct DragTab {
     pub ix: usize,
 }
 
-impl gpui::Render for DragTab {
+impl gpui_kit::Render for DragTab {
     fn render(
         &mut self,
-        _window: &mut gpui::Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> impl gpui::IntoElement {
-        gpui::div()
+        _window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        gpui_kit::div()
             .px_3()
             .py_1()
             .bg(cx.theme().tab_active)
@@ -76,7 +76,7 @@ pub fn render_tab_chip(
     ix: usize,
     label: String,
     is_active: bool,
-    cx: &mut gpui::Context<crate::workspace::Workspace>,
+    cx: &mut gpui_kit::Context<crate::workspace::Workspace>,
 ) -> Stateful<Div> {
     let fg = if is_active {
         cx.theme().tab_active_foreground
@@ -115,7 +115,7 @@ pub fn render_tab_chip(
         .child(div().child(label))
 }
 
-pub fn render_empty_center(cx: &gpui::App) -> Div {
+pub fn render_empty_center(cx: &gpui_kit::App) -> Div {
     div()
         .size_full()
         .flex()

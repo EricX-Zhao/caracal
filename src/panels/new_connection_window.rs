@@ -7,15 +7,15 @@
 //! design spec for what changed: standalone window instead of inline,
 //! added icon picker, added SSH private-key auth).
 
-use gpui::{
+use gpui_kit::component::button::{Button, DropdownButton};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::{ActiveTheme, Sizable};
+use gpui_kit::{
     App, AppContext, ClickEvent, Context, Div, Entity, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
     Subscription, WeakEntity, Window, div, px,
 };
-use gpui_component::button::{Button, DropdownButton};
-use gpui_component::input::{Input, InputState};
-use gpui_component::menu::PopupMenuItem;
-use gpui_component::{ActiveTheme, Sizable};
 
 use crate::config::{ConnectionType, SavedConnection};
 use crate::panels::icons::{AppIcon, icon};
@@ -863,7 +863,7 @@ impl NewConnectionWindow {
     /// from a `PopupMenuItem::on_click` (a plain closure with no direct
     /// `&mut Self` access) via `weak.update(cx, |this, cx| this.start_import_new_key(window, cx))`.
     fn start_import_new_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+        let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,

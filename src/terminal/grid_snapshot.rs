@@ -12,7 +12,7 @@ use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
 
-use gpui::Hsla;
+use gpui_kit::Hsla;
 
 use crate::terminal::model::{SharedTerm, resolve_color, selection_bg_hsla};
 

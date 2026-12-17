@@ -9,10 +9,10 @@ use std::sync::Arc;
 use alacritty_terminal::event::Event;
 use alacritty_terminal::selection::SelectionType;
 use alacritty_terminal::term::TermMode;
-use gpui::{
+use gpui_kit::{
     AppContext, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, Font, FontFallbacks,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, Render, ScrollDelta, ScrollWheelEvent, SharedString,
+    MouseUpEvent, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, SharedString,
     Styled, Task, Window, div, font, hsla, prelude::FluentBuilder, px,
 };
 
@@ -42,7 +42,7 @@ const PTY_CHANNEL_CAPACITY: usize = 32;
 // "Terminal" context (see `main`), which wins over Root, and forward the right
 // bytes to the PTY. Plain `on_key_down` never sees them — Root's bindings run
 // before key listeners (gpui window dispatch order).
-gpui::actions!(caracal_terminal, [Interrupt, SendTab, SendBackTab, ClearScreen]);
+gpui_kit::actions!(caracal_terminal, [Interrupt, SendTab, SendBackTab, ClearScreen]);
 
 /// The `key_context` set on the terminal element; the reclaiming key bindings in
 /// `main` target this same context.
@@ -160,7 +160,7 @@ impl ImeState {
 /// chords (Ctrl-C, etc.) still pass through, matching Zed's terminal which
 /// keeps `prefers_ime_for_printable_keys` at the default `false` so raw
 /// control keys reach the process.
-fn swallow_key_during_ime(composing: bool, _key: &str, modifiers: &gpui::Modifiers) -> bool {
+fn swallow_key_during_ime(composing: bool, _key: &str, modifiers: &gpui_kit::Modifiers) -> bool {
     composing && !modifiers.control && !modifiers.alt && !modifiers.platform
 }
 
@@ -1393,7 +1393,7 @@ impl TerminalView {
     /// Scroll wheel: drive the alacritty grid's `display_offset`.
     fn on_scroll_wheel(
         &mut self,
-        ev: &ScrollWheelEvent,
+        ev: &ScrollEvent,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1475,7 +1475,7 @@ impl TerminalView {
 }
 
 impl Focusable for TerminalView {
-    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
+    fn focus_handle(&self, _cx: &gpui_kit::App) -> FocusHandle {
         self.focus_handle.clone()
     }
 }
@@ -1515,7 +1515,7 @@ impl Render for TerminalView {
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_click))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+            .on_scroll(cx.listener(Self::on_scroll_wheel))
             .child(terminal_canvas(
                 view,
                 self.term.clone(),
@@ -1704,8 +1704,8 @@ mod tests {
 
     #[test]
     fn composing_swallows_printable_and_enter_not_ctrl() {
-        let none = gpui::Modifiers::default();
-        let ctrl = gpui::Modifiers {
+        let none = gpui_kit::Modifiers::default();
+        let ctrl = gpui_kit::Modifiers {
             control: true,
             ..Default::default()
         };

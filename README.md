@@ -1,8 +1,9 @@
 # Caracal
 
 A native, GPU-accelerated terminal / SSH / Telnet / serial client built on
-[GPUI](https://github.com/zed-industries/zed) (the UI framework behind
-[Zed](https://zed.dev)) and [gpui-component](https://github.com/longbridge/gpui-component).
+[GPUI Kit](https://github.com/longbridge/gpui-kit), which builds on
+[GPUI](https://github.com/zed-industries/gpui) (the UI framework behind
+[Zed](https://zed.dev)).
 
 ## Features
 

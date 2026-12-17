@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use alacritty_terminal::vte::ansi::CursorShape;
 
-use gpui::{
+use gpui_kit::{
     App, Bounds, Entity, FocusHandle, Font, Hsla, InputHandler, Pixels, Point, Styled, TextAlign,
     TextRun, UTF16Selection, UnderlineStyle, Window, canvas, fill, hsla, point, px, size,
 };
@@ -63,7 +63,7 @@ pub fn terminal_canvas(
     font: Font,
     font_size: Pixels,
     focus: FocusHandle,
-) -> impl gpui::IntoElement {
+) -> impl gpui_kit::IntoElement {
     let prepaint_term = term.clone();
     let prepaint_font = font.clone();
     let prepaint_view = view.clone();
@@ -273,7 +273,7 @@ fn paint_grid(
         for span in batch_bg_rects(snapshot.row(row)) {
             let cell_bounds = Bounds {
                 origin: point(origin.x + cw * span.start_col as f32, origin.y + ch * row as f32),
-                size: gpui::size(cw * span.num_cells as f32, ch),
+                size: gpui_kit::size(cw * span.num_cells as f32, ch),
             };
             window.paint_quad(fill(cell_bounds, span.color));
         }
@@ -320,8 +320,8 @@ fn paint_grid(
 
 /// Build a `(text, TextRun)` pair for a whole batched span (one or more
 /// characters sharing the same style).
-fn text_run(text: String, font: &Font, color: Hsla) -> (gpui::SharedString, TextRun) {
-    let text: gpui::SharedString = text.into();
+fn text_run(text: String, font: &Font, color: Hsla) -> (gpui_kit::SharedString, TextRun) {
+    let text: gpui_kit::SharedString = text.into();
     let run = TextRun {
         len: text.len(),
         font: font.clone(),
@@ -381,7 +381,7 @@ fn paint_cursor_overlay(
             window.paint_quad(fill(
                 Bounds {
                     origin: point(origin.x, origin.y + ch - h),
-                    size: gpui::size(cw, h),
+                    size: gpui_kit::size(cw, h),
                 },
                 color,
             ));
@@ -390,7 +390,7 @@ fn paint_cursor_overlay(
             window.paint_quad(fill(
                 Bounds {
                     origin,
-                    size: gpui::size(px(2.0), ch),
+                    size: gpui_kit::size(px(2.0), ch),
                 },
                 color,
             ));
@@ -400,7 +400,7 @@ fn paint_cursor_overlay(
             window.paint_quad(fill(
                 Bounds {
                     origin,
-                    size: gpui::size(cw, px(1.0)),
+                    size: gpui_kit::size(cw, px(1.0)),
                 },
                 color,
             ));

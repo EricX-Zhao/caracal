@@ -1,4 +1,4 @@
-use gpui::Hsla;
+use gpui_kit::Hsla;
 
 use crate::terminal::grid_snapshot::SnapCell;
 
@@ -73,7 +73,7 @@ pub fn batch_text_runs(row: &[SnapCell]) -> Vec<TextSpan> {
 #[cfg(test)]
 mod text_run_tests {
     use super::*;
-    use gpui::hsla;
+    use gpui_kit::hsla;
 
     fn cell(c: char, fg: Hsla, bold: bool) -> SnapCell {
         SnapCell { c, fg, bg: hsla(0.0, 0.0, 0.0, 1.0), bold, paint_bg: false, wide: false }
@@ -176,7 +176,7 @@ pub fn batch_bg_rects(row: &[SnapCell]) -> Vec<BgSpan> {
 #[cfg(test)]
 mod bg_rect_tests {
     use super::*;
-    use gpui::hsla;
+    use gpui_kit::hsla;
 
     fn bg_cell(bg: Hsla) -> SnapCell {
         SnapCell { c: ' ', fg: hsla(0.0, 0.0, 0.0, 1.0), bg, bold: false, paint_bg: true, wide: false }

@@ -99,17 +99,19 @@ fn write_restored_files(files: &crate::webdav::RestoredFiles) -> anyhow::Result<
     Ok(())
 }
 
-use gpui::{
+use gpui_kit::component::button::{Button, ButtonVariants, DropdownButton};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::notification::NotificationType;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Sizable, Theme, ThemeMode, ThemeRegistry, WindowExt,
+};
+use gpui_kit::{
     App, AppContext, ClickEvent, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
     WeakEntity, Window, div, prelude::FluentBuilder, px, red, transparent_black,
 };
-use gpui_component::button::{Button, ButtonVariants, DropdownButton};
-use gpui_component::input::{Input, InputState};
-use gpui_component::menu::PopupMenuItem;
-use gpui_component::notification::NotificationType;
-use gpui_component::switch::Switch;
-use gpui_component::{ActiveTheme, Disableable, Sizable, Theme, ThemeMode, ThemeRegistry, WindowExt};
 
 use crate::keyring_store::SecretStore;
 use crate::panels::keybindings;
@@ -168,12 +170,24 @@ fn shortcut_action_label(action_id: &str) -> SharedString {
 /// `zoom_out`'s default `"secondary--"`), which a naive split on `-` can't
 /// disambiguate from a modifier separator — `Keystroke::parse` already
 /// handles that correctly.
+fn host_operating_system() -> gpui_kit::OperatingSystem {
+    if cfg!(target_os = "macos") {
+        gpui_kit::OperatingSystem::Mac
+    } else if cfg!(target_os = "windows") {
+        gpui_kit::OperatingSystem::Windows
+    } else if cfg!(target_os = "freebsd") {
+        gpui_kit::OperatingSystem::FreeBsd
+    } else {
+        gpui_kit::OperatingSystem::Linux
+    }
+}
+
 fn format_binding_for_display(binding: &str) -> String {
-    let Ok(ks) = gpui::Keystroke::parse(binding) else {
+    let Ok(ks) = gpui_kit::Keystroke::parse_with_os(binding, host_operating_system()) else {
         return binding.to_string();
     };
     let mut parts = Vec::new();
-    if ks.modifiers.secondary() {
+    if keybindings::secondary_modifier(&ks.modifiers) {
         parts.push(if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" }.to_string());
     }
     if ks.modifiers.alt {
@@ -491,11 +505,11 @@ impl SettingsWindow {
             }
         }
         if !changed.is_empty() || !suppressed.is_empty() {
-            let mut bindings: Vec<gpui::KeyBinding> = suppressed
+            let mut bindings: Vec<gpui_kit::KeyBinding> = suppressed
                 .iter()
-                .map(|(action_id, old_key)| keybindings::suppress_key(action_id, old_key))
+                .map(|(action_id, old_key)| keybindings::suppress_key(action_id, old_key, cx))
                 .collect();
-            bindings.extend(keybindings::build_key_bindings_for(&changed));
+            bindings.extend(keybindings::build_key_bindings_for(&changed, cx));
             cx.bind_keys(bindings);
         }
 
@@ -1603,7 +1617,7 @@ impl SettingsWindow {
 }
 
 impl Render for SettingsWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let border = cx.theme().border;
         let content = match self.active_tab {
             SettingsTab::General => self.render_general_tab(cx).into_any_element(),
@@ -1703,16 +1717,6 @@ impl Render for SettingsWindow {
                             .on_click(cx.listener(Self::on_click_confirm)),
                     ),
             )
-            // Without these, `window.push_notification`/`window.open_alert_dialog`
-            // calls made from anywhere in this window (including the pre-
-            // existing Security tab's reset_vault/forget_unlock, not just
-            // this feature's new Backup tab actions) silently update state
-            // with nothing in this window's own render tree to display it —
-            // `Root`'s own `Render` impl does not include these layers
-            // automatically, each window's content must render them itself
-            // (see `workspace.rs`'s identical pair for the main window).
-            .children(gpui_component::Root::render_notification_layer(window, cx))
-            .children(gpui_component::Root::render_dialog_layer(window, cx))
     }
 }
 

@@ -35,19 +35,19 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui::{
+use gpui_kit::component::Root;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
+use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem};
+use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::{ActiveTheme, ElementExt, Sizable, StyledExt, WindowExt, v_flex};
+use gpui_kit::{
     Action, Anchor, App, AppContext, Bounds, ClickEvent, Context, DragMoveEvent, Entity,
     EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, Pixels,
     Render, SharedString, StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window,
     WindowHandle, anchored, deferred, div, point, prelude::FluentBuilder, px,
 };
-use gpui_component::Root;
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::dock::{Panel, PanelEvent};
-use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem};
-use gpui_component::scroll::ScrollableElement;
-use gpui_component::{ActiveTheme, ElementExt, Sizable, StyledExt, WindowExt, v_flex};
 use serde::Deserialize;
 
 use crate::panels::icons::{AppIcon, icon};
@@ -439,10 +439,10 @@ impl SessionsPanel {
             .count() as i32;
         let panel = cx.entity().downgrade();
         let ssh_keys = self.ssh_keys.clone();
-        let bounds = gpui::Bounds::centered(None, gpui::size(px(480.0), px(620.0)), cx);
+        let bounds = gpui_kit::Bounds::centered(None, gpui_kit::size(px(480.0), px(620.0)), cx);
         let result = cx.open_window(
-            gpui::WindowOptions {
-                window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+            gpui_kit::WindowOptions {
+                window_bounds: Some(gpui_kit::WindowBounds::Windowed(bounds)),
                 focus: true,
                 ..Default::default()
             },
@@ -464,10 +464,16 @@ impl SessionsPanel {
                 cx.new(|cx| Root::new(new_window, window, cx))
             },
         );
-        match result {
-            Ok(handle) => self.new_connection_window = Some(handle),
+        cx.spawn(async move |this, cx| match result.await {
+            Ok(handle) => {
+                this.update(cx, |this, _cx| {
+                    this.new_connection_window = Some(handle);
+                })
+                .ok();
+            }
             Err(e) => log::error!("failed to open new-connection window: {e}"),
-        }
+        })
+        .detach();
     }
 
     /// Delete a connection by index.
@@ -979,7 +985,7 @@ impl SessionsPanel {
     /// secret under the current master key. Connections/groups are
     /// appended, never overwritten; `ssh_keys` are deduped by content hash.
     fn import_connections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+        let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
@@ -1032,7 +1038,7 @@ impl SessionsPanel {
                         .child(div().child(rust_i18n::t!("Vault.import_password_body")))
                         .child(Input::new(&pw_input))
                         .when(!error.read(cx).is_empty(), |el| {
-                            el.child(div().text_color(gpui::red()).child(error.read(cx).clone()))
+                            el.child(div().text_color(gpui_kit::red()).child(error.read(cx).clone()))
                         });
                     alert
                         .title(rust_i18n::t!("Vault.import_password_title"))
@@ -1109,11 +1115,13 @@ impl Focusable for SessionsPanel {
     }
 }
 
-impl Panel for SessionsPanel {
+impl BasePanel for SessionsPanel {
     fn panel_name(&self) -> &'static str {
         "Sessions"
     }
+}
 
+impl Panel for SessionsPanel {
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         rust_i18n::t!("Sessions.title")
     }

@@ -13,8 +13,9 @@
 //! design spec's investigation).
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
-use gpui::{KeyBinding, Keystroke, NoAction};
+use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, NoAction};
 
 use crate::terminal::view::{ClearScreen, TERMINAL_KEY_CONTEXT};
 use crate::workspace::{
@@ -82,22 +83,30 @@ pub fn effective_key(action_id: &str, overrides: &HashMap<String, String>) -> Op
 /// key-context. Panics on an unrecognized `action_id`: every caller in
 /// this codebase sources ids from `DEFAULT_KEYBINDINGS` itself, so an
 /// unknown id here is a programming error, not user input.
-fn keybinding_for(action_id: &str, key: &str) -> KeyBinding {
-    match action_id {
-        "new_tab" => KeyBinding::new(key, NewTab, None),
-        "close_tab" => KeyBinding::new(key, CloseTab, None),
-        "next_tab" => KeyBinding::new(key, NextTab, None),
-        "prev_tab" => KeyBinding::new(key, PrevTab, None),
-        "new_connection" => KeyBinding::new(key, NewConnectionAction, None),
-        "toggle_left_sidebar" => KeyBinding::new(key, ToggleLeftSidebar, None),
-        "toggle_right_sidebar" => KeyBinding::new(key, ToggleRightSidebar, None),
-        "toggle_quick_commands" => KeyBinding::new(key, ToggleQuickCommands, None),
-        "open_settings" => KeyBinding::new(key, OpenSettingsAction, None),
-        "zoom_in" => KeyBinding::new(key, ZoomIn, None),
-        "zoom_out" => KeyBinding::new(key, ZoomOut, None),
-        "clear_screen" => KeyBinding::new(key, ClearScreen, Some(TERMINAL_KEY_CONTEXT)),
+fn context_predicate(action_id: &str) -> Option<Rc<KeyBindingContextPredicate>> {
+    context_for(action_id).map(|context| {
+        Rc::new(KeyBindingContextPredicate::parse(context).expect("valid keybinding context"))
+    })
+}
+
+fn keybinding_for(action_id: &str, key: &str, cx: &App) -> KeyBinding {
+    let action: Box<dyn Action> = match action_id {
+        "new_tab" => Box::new(NewTab),
+        "close_tab" => Box::new(CloseTab),
+        "next_tab" => Box::new(NextTab),
+        "prev_tab" => Box::new(PrevTab),
+        "new_connection" => Box::new(NewConnectionAction),
+        "toggle_left_sidebar" => Box::new(ToggleLeftSidebar),
+        "toggle_right_sidebar" => Box::new(ToggleRightSidebar),
+        "toggle_quick_commands" => Box::new(ToggleQuickCommands),
+        "open_settings" => Box::new(OpenSettingsAction),
+        "zoom_in" => Box::new(ZoomIn),
+        "zoom_out" => Box::new(ZoomOut),
+        "clear_screen" => Box::new(ClearScreen),
         _ => unreachable!("keybinding_for called with an unknown action_id: {action_id}"),
-    }
+    };
+    KeyBinding::load(key, action, context_predicate(action_id), false, None, cx)
+        .expect("valid application keybinding")
 }
 
 /// Context for `action_id` — mirrors `keybinding_for`'s context choice but
@@ -122,8 +131,16 @@ fn context_for(action_id: &str) -> Option<&'static str> {
 /// added) binding for that same keystroke+context — so appending this
 /// after a live-rebind makes the old key immediately stop firing the
 /// action it used to, without ever calling `clear_key_bindings()`.
-pub fn suppress_key(action_id: &str, old_key: &str) -> KeyBinding {
-    KeyBinding::new(old_key, NoAction, context_for(action_id))
+pub fn suppress_key(action_id: &str, old_key: &str, cx: &App) -> KeyBinding {
+    KeyBinding::load(
+        old_key,
+        Box::new(NoAction),
+        context_predicate(action_id),
+        false,
+        None,
+        cx,
+    )
+    .expect("valid suppression keybinding")
 }
 
 /// Build the live `KeyBinding`s for all 12 configurable actions, using
@@ -131,12 +148,15 @@ pub fn suppress_key(action_id: &str, old_key: &str) -> KeyBinding {
 /// once at startup (`main.rs`). Does NOT include the always-fixed bindings
 /// (`Interrupt`/`SendTab`/`SendBackTab`, `GotoTab1..9`, or `ZoomIn`'s
 /// permanent `secondary-shift-=` alias) — those stay literal in `main.rs`.
-pub fn build_key_bindings(overrides: &HashMap<String, String>) -> Vec<KeyBinding> {
+pub fn build_key_bindings(
+    overrides: &HashMap<String, String>,
+    cx: &App,
+) -> Vec<KeyBinding> {
     DEFAULT_KEYBINDINGS
         .iter()
         .filter_map(|(action_id, _)| {
             let key = effective_key(action_id, overrides)?;
-            Some(keybinding_for(action_id, &key))
+            Some(keybinding_for(action_id, &key, cx))
         })
         .collect()
 }
@@ -146,11 +166,21 @@ pub fn build_key_bindings(overrides: &HashMap<String, String>) -> Vec<KeyBinding
 /// actually changed since the settings window opened — unlike
 /// `build_key_bindings`, this never falls back to any other action's
 /// current state, so it's safe to call with a partial list.
-pub fn build_key_bindings_for(changed: &[(&str, String)]) -> Vec<KeyBinding> {
+pub fn build_key_bindings_for(changed: &[(&str, String)], cx: &App) -> Vec<KeyBinding> {
     changed
         .iter()
-        .map(|(action_id, key)| keybinding_for(action_id, key))
+        .map(|(action_id, key)| keybinding_for(action_id, key, cx))
         .collect()
+}
+
+/// Platform-relative "secondary" modifier check (macOS: Cmd/platform,
+/// Linux/Windows: Ctrl/control) that does not require an `App`.
+pub fn secondary_modifier(m: &gpui_kit::Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        m.platform
+    } else {
+        m.control
+    }
 }
 
 /// Canonicalize a captured keystroke into the portable `"secondary-..."`
@@ -161,7 +191,7 @@ pub fn build_key_bindings_for(changed: &[(&str, String)]) -> Vec<KeyBinding> {
 pub fn format_keystroke(ks: &Keystroke) -> String {
     let m = &ks.modifiers;
     let mut parts = Vec::new();
-    if m.secondary() {
+    if secondary_modifier(m) {
         parts.push("secondary");
     }
     if m.alt {
@@ -178,12 +208,17 @@ pub fn format_keystroke(ks: &Keystroke) -> String {
 /// rejects a bare, unmodified capture — every one of these 12 bindings is
 /// global, so an unmodified key would swallow normal typing anywhere.
 pub fn has_modifier(ks: &Keystroke) -> bool {
-    ks.modifiers.secondary() || ks.modifiers.alt || ks.modifiers.shift
+    secondary_modifier(&ks.modifiers) || ks.modifiers.alt || ks.modifiers.shift
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn with_app<R>(f: impl FnOnce(&App) -> R) -> R {
+        let cx = gpui_kit::TestAppContext::single();
+        cx.read(f)
+    }
 
     #[test]
     fn effective_key_falls_back_to_default_when_no_override() {
@@ -235,20 +270,24 @@ mod tests {
     #[test]
     fn build_key_bindings_returns_one_binding_per_action() {
         let overrides = HashMap::new();
-        let bindings = build_key_bindings(&overrides);
-        assert_eq!(bindings.len(), DEFAULT_KEYBINDINGS.len());
+        with_app(|cx| {
+            let bindings = build_key_bindings(&overrides, cx);
+            assert_eq!(bindings.len(), DEFAULT_KEYBINDINGS.len());
+        });
     }
 
     #[test]
     fn build_key_bindings_for_returns_exactly_the_given_pairs() {
         let changed = vec![("new_tab", "secondary-shift-r".to_string())];
-        let bindings = build_key_bindings_for(&changed);
-        assert_eq!(bindings.len(), 1);
+        with_app(|cx| {
+            let bindings = build_key_bindings_for(&changed, cx);
+            assert_eq!(bindings.len(), 1);
+        });
     }
 
     fn keystroke(control: bool, shift: bool, alt: bool, key: &str) -> Keystroke {
         Keystroke {
-            modifiers: gpui::Modifiers {
+            modifiers: gpui_kit::Modifiers {
                 control,
                 alt,
                 shift,
@@ -291,7 +330,9 @@ mod tests {
         // Constructing it must not panic, and the binding must target the
         // given key string — full dispatch-level behavior is exercised in
         // settings_window.rs's own test for the end-to-end scenario.
-        let _binding = suppress_key("new_tab", "secondary-shift-t");
+        with_app(|cx| {
+            let _binding = suppress_key("new_tab", "secondary-shift-t", cx);
+        });
     }
 
     #[test]
@@ -300,48 +341,50 @@ mod tests {
         // Reproduces exactly what SettingsWindow::apply does: startup with
         // defaults, then a live-rebind of one action to a new key, PLUS
         // the suppression binding for its old key.
-        let mut keymap = gpui::Keymap::new(build_key_bindings(&HashMap::new()));
-        keymap.add_bindings(build_key_bindings_for(&[(
-            "new_tab",
-            "secondary-shift-r".to_string(),
-        )]));
-        keymap.add_bindings([suppress_key("new_tab", "secondary-shift-t")]);
+        with_app(|cx| {
+            let mut keymap = gpui_kit::Keymap::new(build_key_bindings(&HashMap::new(), cx));
+            keymap.add_bindings(build_key_bindings_for(
+                &[("new_tab", "secondary-shift-r".to_string())],
+                cx,
+            ));
+            keymap.add_bindings([suppress_key("new_tab", "secondary-shift-t", cx)]);
 
-        let old_key = gpui::Keystroke {
-            modifiers: gpui::Modifiers {
-                control: true,
-                shift: true,
-                alt: false,
-                platform: false,
-                function: false,
-            },
-            key: "t".to_string(),
-            key_char: None,
-        };
-        let new_key = gpui::Keystroke {
-            modifiers: gpui::Modifiers {
-                control: true,
-                shift: true,
-                alt: false,
-                platform: false,
-                function: false,
-            },
-            key: "r".to_string(),
-            key_char: None,
-        };
+            let old_key = gpui_kit::Keystroke {
+                modifiers: gpui_kit::Modifiers {
+                    control: true,
+                    shift: true,
+                    alt: false,
+                    platform: false,
+                    function: false,
+                },
+                key: "t".to_string(),
+                key_char: None,
+            };
+            let new_key = gpui_kit::Keystroke {
+                modifiers: gpui_kit::Modifiers {
+                    control: true,
+                    shift: true,
+                    alt: false,
+                    platform: false,
+                    function: false,
+                },
+                key: "r".to_string(),
+                key_char: None,
+            };
 
-        let (old_matches, _) = keymap.bindings_for_input(&[old_key], &[]);
-        let (new_matches, _) = keymap.bindings_for_input(&[new_key], &[]);
+            let (old_matches, _) = keymap.bindings_for_input(&[old_key], &[]);
+            let (new_matches, _) = keymap.bindings_for_input(&[new_key], &[]);
 
-        assert!(
-            old_matches.is_empty(),
-            "old key should no longer match anything after suppression"
-        );
-        assert_eq!(
-            new_matches.len(),
-            1,
-            "new key should match exactly the rebound action"
-        );
+            assert!(
+                old_matches.is_empty(),
+                "old key should no longer match anything after suppression"
+            );
+            assert_eq!(
+                new_matches.len(),
+                1,
+                "new key should match exactly the rebound action"
+            );
+        });
     }
 
     #[test]
@@ -354,62 +397,67 @@ mod tests {
         // real new bindings in the same batch so a same-batch keystroke
         // collision resolves in favor of the real (intended) binding, not
         // a stale suppression for a different action.
-        let mut keymap = gpui::Keymap::new(build_key_bindings(&HashMap::new()));
+        with_app(|cx| {
+            let mut keymap = gpui_kit::Keymap::new(build_key_bindings(&HashMap::new(), cx));
 
-        // "new_tab" (default "secondary-shift-t") <-> "toggle_left_sidebar"
-        // (default "secondary-b") is not a real UI-reachable swap in one
-        // click today, but the Keymap-level mechanics are identical to any
-        // two actions trading keys in one batch, so this is a faithful,
-        // deterministic reproduction.
-        let new_key_for_a = "secondary-b".to_string(); // new_tab's new key = toggle_left_sidebar's old key
-        let new_key_for_b = "secondary-shift-t".to_string(); // toggle_left_sidebar's new key = new_tab's old key
+            // "new_tab" (default "secondary-shift-t") <-> "toggle_left_sidebar"
+            // (default "secondary-b") is not a real UI-reachable swap in one
+            // click today, but the Keymap-level mechanics are identical to any
+            // two actions trading keys in one batch, so this is a faithful,
+            // deterministic reproduction.
+            let new_key_for_a = "secondary-b".to_string(); // new_tab's new key = toggle_left_sidebar's old key
+            let new_key_for_b = "secondary-shift-t".to_string(); // toggle_left_sidebar's new key = new_tab's old key
 
-        // Suppressions first (matching the fixed ordering), then real bindings.
-        keymap.add_bindings([
-            suppress_key("new_tab", "secondary-shift-t"),
-            suppress_key("toggle_left_sidebar", "secondary-b"),
-        ]);
-        keymap.add_bindings(build_key_bindings_for(&[
-            ("new_tab", new_key_for_a.clone()),
-            ("toggle_left_sidebar", new_key_for_b.clone()),
-        ]));
+            // Suppressions first (matching the fixed ordering), then real bindings.
+            keymap.add_bindings([
+                suppress_key("new_tab", "secondary-shift-t", cx),
+                suppress_key("toggle_left_sidebar", "secondary-b", cx),
+            ]);
+            keymap.add_bindings(build_key_bindings_for(
+                &[
+                    ("new_tab", new_key_for_a.clone()),
+                    ("toggle_left_sidebar", new_key_for_b.clone()),
+                ],
+                cx,
+            ));
 
-        let secondary_b = gpui::Keystroke {
-            modifiers: gpui::Modifiers {
-                control: true,
-                shift: false,
-                alt: false,
-                platform: false,
-                function: false,
-            },
-            key: "b".to_string(),
-            key_char: None,
-        };
-        let secondary_shift_t = gpui::Keystroke {
-            modifiers: gpui::Modifiers {
-                control: true,
-                shift: true,
-                alt: false,
-                platform: false,
-                function: false,
-            },
-            key: "t".to_string(),
-            key_char: None,
-        };
+            let secondary_b = gpui_kit::Keystroke {
+                modifiers: gpui_kit::Modifiers {
+                    control: true,
+                    shift: false,
+                    alt: false,
+                    platform: false,
+                    function: false,
+                },
+                key: "b".to_string(),
+                key_char: None,
+            };
+            let secondary_shift_t = gpui_kit::Keystroke {
+                modifiers: gpui_kit::Modifiers {
+                    control: true,
+                    shift: true,
+                    alt: false,
+                    platform: false,
+                    function: false,
+                },
+                key: "t".to_string(),
+                key_char: None,
+            };
 
-        let (b_matches, _) = keymap.bindings_for_input(&[secondary_b], &[]);
-        let (t_matches, _) = keymap.bindings_for_input(&[secondary_shift_t], &[]);
+            let (b_matches, _) = keymap.bindings_for_input(&[secondary_b], &[]);
+            let (t_matches, _) = keymap.bindings_for_input(&[secondary_shift_t], &[]);
 
-        assert_eq!(
-            b_matches.len(),
-            1,
-            "secondary-b should resolve to exactly one binding (new_tab's new key)"
-        );
-        assert_eq!(
-            t_matches.len(),
-            1,
-            "secondary-shift-t should resolve to exactly one binding (toggle_left_sidebar's new key)"
-        );
+            assert_eq!(
+                b_matches.len(),
+                1,
+                "secondary-b should resolve to exactly one binding (new_tab's new key)"
+            );
+            assert_eq!(
+                t_matches.len(),
+                1,
+                "secondary-shift-t should resolve to exactly one binding (toggle_left_sidebar's new key)"
+            );
+        });
     }
 
     #[test]
@@ -440,69 +488,71 @@ mod tests {
         let mut committed_overrides = HashMap::new();
         committed_overrides.insert("new_tab".to_string(), "secondary-shift-r".to_string());
 
-        let mut keymap = gpui::Keymap::new(build_key_bindings(&committed_overrides));
+        with_app(|cx| {
+            let mut keymap = gpui_kit::Keymap::new(build_key_bindings(&committed_overrides, cx));
 
-        // Reset All: draft has no overrides.
-        let draft_overrides: HashMap<String, String> = HashMap::new();
+            // Reset All: draft has no overrides.
+            let draft_overrides: HashMap<String, String> = HashMap::new();
 
-        let mut changed: Vec<(&str, String)> = Vec::new();
-        let mut suppressed: Vec<(&str, String)> = Vec::new();
-        for (action_id, _) in DEFAULT_KEYBINDINGS {
-            let old_key = effective_key(action_id, &committed_overrides);
-            let new_key = effective_key(action_id, &draft_overrides);
-            if old_key != new_key {
-                if let Some(new_key) = new_key {
-                    changed.push((action_id, new_key));
-                }
-                if let Some(old_key) = old_key {
-                    if !FIXED_KEYS.contains(&old_key.as_str()) {
-                        suppressed.push((action_id, old_key));
+            let mut changed: Vec<(&str, String)> = Vec::new();
+            let mut suppressed: Vec<(&str, String)> = Vec::new();
+            for (action_id, _) in DEFAULT_KEYBINDINGS {
+                let old_key = effective_key(action_id, &committed_overrides);
+                let new_key = effective_key(action_id, &draft_overrides);
+                if old_key != new_key {
+                    if let Some(new_key) = new_key {
+                        changed.push((action_id, new_key));
+                    }
+                    if let Some(old_key) = old_key {
+                        if !FIXED_KEYS.contains(&old_key.as_str()) {
+                            suppressed.push((action_id, old_key));
+                        }
                     }
                 }
             }
-        }
-        let mut bindings: Vec<KeyBinding> = suppressed
-            .iter()
-            .map(|(id, key)| suppress_key(id, key))
-            .collect();
-        bindings.extend(build_key_bindings_for(&changed));
-        keymap.add_bindings(bindings);
+            let mut bindings: Vec<KeyBinding> = suppressed
+                .iter()
+                .map(|(id, key)| suppress_key(id, key, cx))
+                .collect();
+            bindings.extend(build_key_bindings_for(&changed, cx));
+            keymap.add_bindings(bindings);
 
-        let default_new_tab_key = Keystroke {
-            modifiers: gpui::Modifiers {
-                control: true,
-                shift: true,
-                alt: false,
-                platform: false,
-                function: false,
-            },
-            key: "t".to_string(),
-            key_char: None,
-        };
-        let stale_override_key = Keystroke {
-            modifiers: gpui::Modifiers {
-                control: true,
-                shift: true,
-                alt: false,
-                platform: false,
-                function: false,
-            },
-            key: "r".to_string(),
-            key_char: None,
-        };
+            let default_new_tab_key = Keystroke {
+                modifiers: gpui_kit::Modifiers {
+                    control: true,
+                    shift: true,
+                    alt: false,
+                    platform: false,
+                    function: false,
+                },
+                key: "t".to_string(),
+                key_char: None,
+            };
+            let stale_override_key = Keystroke {
+                modifiers: gpui_kit::Modifiers {
+                    control: true,
+                    shift: true,
+                    alt: false,
+                    platform: false,
+                    function: false,
+                },
+                key: "r".to_string(),
+                key_char: None,
+            };
 
-        let (default_matches, _) = keymap.bindings_for_input(&[default_new_tab_key], &[]);
-        let (stale_matches, _) = keymap.bindings_for_input(&[stale_override_key], &[]);
+            let (default_matches, _) = keymap.bindings_for_input(&[default_new_tab_key], &[]);
+            let (stale_matches, _) = keymap.bindings_for_input(&[stale_override_key], &[]);
 
-        assert_eq!(
-            default_matches.len(),
-            1,
-            "default key should be restored after reset-all"
-        );
-        assert_eq!(
-            stale_matches.len(),
-            0,
-            "old override key should no longer match anything after reset-all"
-        );
+            assert_eq!(
+                default_matches.len(),
+                1,
+                "default key should be restored after reset-all"
+            );
+            assert_eq!(
+                stale_matches.len(),
+                0,
+                "old override key should no longer match anything after reset-all"
+            );
+        });
     }
 }

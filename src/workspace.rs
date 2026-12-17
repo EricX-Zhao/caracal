@@ -28,17 +28,17 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use gpui::{
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::notification::NotificationType;
+use gpui_kit::component::{ActiveTheme, Root, WindowExt, v_flex};
+use gpui_kit::{
     AnyView, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, EntityId, Focusable, Font,
     FontFallbacks, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
     Subscription, Task, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, font,
     prelude::FluentBuilder, px, size,
 };
-use gpui_component::checkbox::Checkbox;
-use gpui_component::input::{Input, InputState};
-use gpui_component::notification::NotificationType;
-use gpui_component::{ActiveTheme, Root, WindowExt, v_flex};
 
 use crate::config;
 use crate::panels::activity_bar::{
@@ -63,7 +63,7 @@ use crate::keyring_store::{self, SecretStore};
 use crate::terminal::view::{TerminalView, TerminalViewEvent};
 use crate::vault;
 
-gpui::actions!(caracal_workspace, [
+gpui_kit::actions!(caracal_workspace, [
     NewTab,
     NextTab,
     PrevTab,
@@ -92,7 +92,7 @@ gpui::actions!(caracal_workspace, [
 /// during the session. Mirrors the `Theme::global_mut(cx)` idiom
 /// gpui-component itself uses for app-wide state.
 pub struct VaultKey(pub crate::crypto::MasterKey);
-impl gpui::Global for VaultKey {}
+impl gpui_kit::Global for VaultKey {}
 
 /// First launch after upgrade (or a fresh install): no `[vault]` section
 /// yet in `connections.toml`. Blocks the app behind a "set a master
@@ -123,7 +123,7 @@ fn show_setup_master_password_dialog(window: &mut Window, cx: &mut Context<Works
             .child(Input::new(&pw_input))
             .child(Input::new(&confirm_input))
             .when(!error.read(cx).is_empty(), |el| {
-                el.child(div().text_color(gpui::red()).child(error.read(cx).clone()))
+                el.child(div().text_color(gpui_kit::red()).child(error.read(cx).clone()))
             });
         alert
             .title(rust_i18n::t!("Vault.setup_title"))
@@ -206,7 +206,7 @@ fn show_unlock_dialog(window: &mut Window, cx: &mut Context<Workspace>) {
                     }),
             )
             .when(!error.read(cx).is_empty(), |el| {
-                el.child(div().text_color(gpui::red()).child(error.read(cx).clone()))
+                el.child(div().text_color(gpui_kit::red()).child(error.read(cx).clone()))
             });
         alert
             .title(rust_i18n::t!("Vault.unlock_title"))
@@ -1088,10 +1088,16 @@ impl Workspace {
                 cx.new(|cx| Root::new(settings_window, window, cx))
             },
         );
-        match result {
-            Ok(handle) => self.settings_window = Some(handle),
+        cx.spawn(async move |this, cx| match result.await {
+            Ok(handle) => {
+                this.update(cx, |this, _cx| {
+                    this.settings_window = Some(handle);
+                })
+                .ok();
+            }
             Err(e) => log::error!("failed to open settings window: {e}"),
-        }
+        })
+        .detach();
     }
 
     /// The system's default UI-chrome font family, used when Appearance's
@@ -1833,7 +1839,7 @@ impl Workspace {
                 .h_full()
                 .w(px(4.0))
                 .flex_shrink_0()
-                .cursor(gpui::CursorStyle::ResizeColumn)
+                .cursor(gpui_kit::CursorStyle::ResizeColumn)
                 .bg(border)
                 .hover(|s| s.bg(cx.theme().primary))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::start_left_resize))
@@ -1848,7 +1854,7 @@ impl Workspace {
                 .h_full()
                 .w(px(4.0))
                 .flex_shrink_0()
-                .cursor(gpui::CursorStyle::ResizeColumn)
+                .cursor(gpui_kit::CursorStyle::ResizeColumn)
                 .bg(border)
                 .hover(|s| s.bg(cx.theme().primary))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::start_right_resize))
@@ -1897,7 +1903,7 @@ impl Workspace {
                         cx.new(|_| drag.clone())
                     })
                     .on_drag_move(cx.listener(
-                        move |this, event: &gpui::DragMoveEvent<crate::panels::center_tabs::DragTab>, _, _cx| {
+                        move |this, event: &gpui_kit::DragMoveEvent<crate::panels::center_tabs::DragTab>, _, _cx| {
                             if event.bounds.contains(&event.event.position) {
                                 let insert_before = event.event.position.x < event.bounds.center().x;
                                 this.tab_drag_target = Some((ix, insert_before));
@@ -2000,7 +2006,7 @@ impl Workspace {
                                 .w_full()
                                 .h(px(4.0))
                                 .flex_shrink_0()
-                                .cursor(gpui::CursorStyle::ResizeRow)
+                                .cursor(gpui_kit::CursorStyle::ResizeRow)
                                 .bg(border)
                                 .hover(|s| s.bg(cx.theme().primary))
                                 .on_mouse_down(
@@ -2136,8 +2142,6 @@ impl Render for Workspace {
                     .child(right_bar),
             )
             .child(status_bar)
-            .children(gpui_component::Root::render_notification_layer(window, cx))
-            .children(gpui_component::Root::render_dialog_layer(window, cx))
     }
 }
 
