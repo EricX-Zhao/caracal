@@ -166,16 +166,36 @@ fn main() {
             KeyBinding::new("ctrl-c", Interrupt, Some(TERMINAL_KEY_CONTEXT)),
             KeyBinding::new("tab", SendTab, Some(TERMINAL_KEY_CONTEXT)),
             KeyBinding::new("shift-tab", SendBackTab, Some(TERMINAL_KEY_CONTEXT)),
-            KeyBinding::new("secondary-1", GotoTab1, None),
-            KeyBinding::new("secondary-2", GotoTab2, None),
-            KeyBinding::new("secondary-3", GotoTab3, None),
-            KeyBinding::new("secondary-4", GotoTab4, None),
-            KeyBinding::new("secondary-5", GotoTab5, None),
-            KeyBinding::new("secondary-6", GotoTab6, None),
-            KeyBinding::new("secondary-7", GotoTab7, None),
-            KeyBinding::new("secondary-8", GotoTab8, None),
-            KeyBinding::new("secondary-9", GotoTab9, None),
-            KeyBinding::new("secondary-shift-=", ZoomIn, None),
+            // `KeyBinding::new` parses with `Keystroke::parse`, which rejects
+            // the OS-dependent `secondary-` modifier; `KeyBinding::load` uses
+            // `parse_with_os` to resolve it against the host platform.
+            KeyBinding::load("secondary-1", Box::new(GotoTab1), None, false, None, cx)
+                .expect("valid goto-tab keybinding"),
+            KeyBinding::load("secondary-2", Box::new(GotoTab2), None, false, None, cx)
+                .expect("valid goto-tab keybinding"),
+            KeyBinding::load("secondary-3", Box::new(GotoTab3), None, false, None, cx)
+                .expect("valid goto-tab keybinding"),
+            KeyBinding::load("secondary-4", Box::new(GotoTab4), None, false, None, cx)
+                .expect("valid goto-tab keybinding"),
+            KeyBinding::load("secondary-5", Box::new(GotoTab5), None, false, None, cx)
+                .expect("valid goto-tab keybinding"),
+            KeyBinding::load("secondary-6", Box::new(GotoTab6), None, false, None, cx)
+                .expect("valid goto-tab keybinding"),
+            KeyBinding::load("secondary-7", Box::new(GotoTab7), None, false, None, cx)
+                .expect("valid goto-tab keybinding"),
+            KeyBinding::load("secondary-8", Box::new(GotoTab8), None, false, None, cx)
+                .expect("valid goto-tab keybinding"),
+            KeyBinding::load("secondary-9", Box::new(GotoTab9), None, false, None, cx)
+                .expect("valid goto-tab keybinding"),
+            KeyBinding::load(
+                "secondary-shift-=",
+                Box::new(ZoomIn),
+                None,
+                false,
+                None,
+                cx,
+            )
+            .expect("valid zoom-in keybinding"),
         ];
         key_bindings.extend(panels::keybindings::build_key_bindings(
             &startup_settings.keybindings.overrides,
