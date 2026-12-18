@@ -7,7 +7,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::{ActiveTheme, StyledExt};
 use gpui_kit::{
     App, AppContext, ClickEvent, Context, Div, Entity, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 
 use crate::panels::icons::{AppIcon, icon};
+use crate::ui::{UiTokensExt, empty_state};
 use crate::quick_commands::{self, ExecutionMode, QuickCommand};
 use crate::workspace::Workspace;
 
@@ -253,6 +254,7 @@ impl QuickCommandsPanel {
     /// nesting the action icons' `.on_click` inside the row's own `.on_click`
     /// would make both fire on one click, so they must not be nested.
     fn render_row(cmd: &QuickCommand, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = cx.ui();
         let id = cmd.id.clone();
         let cmd_for_send = cmd.clone();
         let id_for_edit = id.clone();
@@ -313,8 +315,8 @@ impl QuickCommandsPanel {
             )
             .child(
                 div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_size(t.text.xs)
+                    .text_color(t.colors.text_tertiary)
                     .child(mode_label),
             )
             .on_click(cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
@@ -326,10 +328,10 @@ impl QuickCommandsPanel {
             .flex()
             .flex_row()
             .items_center()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .hover(|s| s.bg(cx.theme().list_hover))
+            .px(t.space.sm)
+            .py(t.space.xs)
+            .rounded(t.radius.md)
+            .hover(|s| s.bg(t.colors.surface_hover))
             .child(clickable)
             .child(action_bar)
     }
@@ -356,13 +358,14 @@ impl Render for QuickCommandsPanel {
         if is_empty {
             list = list.child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size_full()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(rust_i18n::t!("QuickCommands.empty_state")),
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(empty_state(
+                        icon(AppIcon::QuickCmd).size(px(20.0)),
+                        rust_i18n::t!("QuickCommands.empty_state").to_string(),
+                        Some(rust_i18n::t!("QuickCommands.empty_state_hint").to_string().into()),
+                        cx,
+                    )),
             );
         } else {
             for cmd in &commands {
@@ -370,6 +373,7 @@ impl Render for QuickCommandsPanel {
             }
         }
 
+        let t = cx.ui();
         div()
             .flex()
             .flex_col()
@@ -380,23 +384,25 @@ impl Render for QuickCommandsPanel {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .px_2()
-                    .py_1()
+                    .px(t.space.md)
+                    .py(t.space.xs)
                     .border_b_1()
-                    .border_color(cx.theme().border)
+                    .border_color(t.colors.hairline)
+                    .bg(t.colors.surface_2)
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
+                            .text_size(t.text.xs)
+                            .font_medium()
+                            .text_color(t.colors.text_secondary)
                             .child(rust_i18n::t!("QuickCommands.title")),
                     )
                     .child(
                         div()
                             .id("qc-toggle-form")
-                            .px_2()
-                            .py_0p5()
-                            .rounded_sm()
-                            .hover(|s| s.bg(cx.theme().accent))
+                            .px(t.space.sm)
+                            .py(px(3.0))
+                            .rounded(t.radius.sm)
+                            .hover(|s| s.bg(t.colors.surface_hover))
                             .child(if self.form.is_some() {
                                 rust_i18n::t!("QuickCommands.cancel")
                             } else {

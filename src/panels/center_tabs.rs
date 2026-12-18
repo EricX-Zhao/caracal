@@ -4,8 +4,15 @@
 
 use gpui_kit::component::{ActiveTheme, StyledExt};
 use gpui_kit::{
-    Div, InteractiveElement, ParentElement, Stateful, Styled, div, prelude::FluentBuilder, px,
+    Div, InteractiveElement, ParentElement, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
+
+use crate::panels::icons::{AppIcon, icon};
+use crate::ui::{UiTokensExt, empty_state, inset_focus_ring};
+
+/// Height of the center tab strip, shared by workspace layout and the chips.
+pub const TAB_STRIP_HEIGHT: f32 = 34.0;
 
 /// After closing the tab at `closed` in a list of `len` tabs whose current
 /// active index is `active`, the new active index — or `None` if the list
@@ -78,42 +85,49 @@ pub fn render_tab_chip(
     is_active: bool,
     cx: &mut gpui_kit::Context<crate::workspace::Workspace>,
 ) -> Stateful<Div> {
+    let t = cx.ui();
     let fg = if is_active {
-        cx.theme().tab_active_foreground
+        t.colors.text_primary
     } else {
-        cx.theme().muted_foreground
+        t.colors.text_secondary
     };
     div()
         .id(("center-tab", ix))
+        .group(SharedString::from(format!("center-tab-{ix}")))
         .relative()
         .flex()
         .flex_row()
         .items_center()
-        .gap_1()
+        .gap(px(6.0))
         .flex_shrink_0()
         .max_w(px(220.0))
-        .px_3()
-        .py_1()
-        .text_sm()
+        .h_full()
+        .px(t.space.md)
+        .text_size(t.text.sm)
         .text_color(fg)
-        .border_r_1()
-        .border_color(cx.theme().border)
         .when(is_active, |d| {
-            d.bg(cx.theme().tab_active)
-                .font_semibold()
+            d.bg(t.colors.background)
+                .rounded_tl(t.radius.md)
+                .rounded_tr(t.radius.md)
+                .font_medium()
                 .child(
                     div()
                         .absolute()
-                        .left_0()
-                        .right_0()
+                        .left(t.space.xs)
+                        .right(t.space.xs)
                         .bottom_0()
                         .h(px(2.0))
-                        .bg(cx.theme().primary),
+                        .rounded_full()
+                        .bg(t.colors.primary),
                 )
         })
         .when(!is_active, |d| {
-            d.hover(|s| s.bg(cx.theme().list_hover).text_color(cx.theme().foreground))
+            d.rounded_tl(t.radius.md)
+                .rounded_tr(t.radius.md)
+                .hover(|s| s.bg(t.colors.surface_hover).text_color(t.colors.text_primary))
         })
+        .focusable()
+        .focus_visible(move |style| style.shadow(inset_focus_ring(t.colors.ring)))
         .child(
             div()
                 .flex_1()
@@ -125,13 +139,14 @@ pub fn render_tab_chip(
 }
 
 pub fn render_empty_center(cx: &gpui_kit::App) -> Div {
-    div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_color(cx.theme().muted_foreground)
-        .child(rust_i18n::t!("Terminal.empty_tabs").to_string())
+    empty_state(
+        icon(AppIcon::Terminal).size(px(20.0)),
+        SharedString::from(rust_i18n::t!("Terminal.empty_tabs").to_string()),
+        Some(SharedString::from(
+            rust_i18n::t!("Terminal.empty_tabs_hint").to_string(),
+        )),
+        cx,
+    )
 }
 
 #[cfg(test)]

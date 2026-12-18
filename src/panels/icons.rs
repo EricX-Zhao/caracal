@@ -8,7 +8,7 @@
 //!   securityAuth(key-round) → CircleUser   认证/身份
 //!   lock                    → EyeOff       隐私/锁定
 //!   commandHistory(history) → Undo2        回溯箭头，视觉最接近 history
-//!   quickCmd(zap/bolt)      → Asterisk
+//!   quickCmd(zap/bolt)      → Zap
 //!   serialSend(send)        → ArrowRight
 //!   recording(circle-dot)   → Play         录制/回放
 //!   syncBackup(backup)      → Inbox        归档
@@ -31,6 +31,7 @@ pub fn icon(a: AppIcon) -> Icon {
         AppIcon::Delete => Icon::empty().path("icons/trash-2.svg"),
         AppIcon::Pencil => Icon::empty().path("icons/pencil.svg"),
         AppIcon::Sessions => Icon::empty().path("icons/server.svg"),
+        AppIcon::QuickCmd | AppIcon::QuickConnect => Icon::empty().path("icons/zap.svg"),
         // 其余走上游 IconName 映射
         _ => Icon::new(IconName::from(a)),
     }
@@ -97,7 +98,6 @@ impl From<AppIcon> for IconName {
             CommandHistory => IconName::Undo2,
             ResourceMonitor => IconName::ChartPie,
             AiAssistant => IconName::Bot,
-            QuickCmd => IconName::Asterisk,
             SerialSend => IconName::ArrowRight,
             Record => IconName::Play,
             Lock => IconName::EyeOff,
@@ -112,7 +112,6 @@ impl From<AppIcon> for IconName {
             Terminal => IconName::SquareTerminal,
             // NyaTerm-style icons - use available alternatives or custom SVG
             LocalTerminal => IconName::SquareTerminal,
-            QuickConnect => IconName::Asterisk,
             MoreVertical => IconName::EllipsisVertical,
             Copy => IconName::Copy,
             Sort => IconName::ChevronsUpDown,
@@ -126,7 +125,9 @@ impl From<AppIcon> for IconName {
             WindowClose => IconName::WindowClose,
             // Upload / Download / Pencil / Sessions are handled by custom SVG in
             // `icon()`, not reachable here.
-            Upload | UploadFolder | Download | Pencil | Sessions => unreachable!(),
+            Upload | UploadFolder | Download | Pencil | Sessions | QuickCmd | QuickConnect => {
+                unreachable!()
+            }
         }
     }
 }

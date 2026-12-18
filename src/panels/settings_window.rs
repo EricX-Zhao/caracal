@@ -449,7 +449,7 @@ impl SettingsWindow {
         }
 
         // Look up the exact theme by name (not just a light/dark mode) — see
-        // `theme_dropdown`. Falls back to the built-in Default Dark theme if
+        // `theme_dropdown`. Falls back to the built-in Caracal Dark theme if
         // the name isn't registered (shouldn't normally happen: the dropdown
         // only ever offers names straight from `ThemeRegistry`).
         let theme_name = SharedString::from(self.draft.appearance.theme_name.clone());

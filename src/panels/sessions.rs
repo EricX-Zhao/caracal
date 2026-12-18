@@ -51,6 +51,7 @@ use gpui_kit::{
 use serde::Deserialize;
 
 use crate::panels::icons::{AppIcon, icon};
+use crate::ui::empty_state;
 
 use crate::config::{self, AppConfig, ConnectionType, SavedConnection, SavedConnectionGroup};
 use crate::panels::new_connection_window::NewConnectionWindow;
@@ -1687,11 +1688,14 @@ impl SessionsPanel {
         if self.connections.is_empty() {
             Some(
                 div()
-                    .px_3()
-                    .py_2()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(rust_i18n::t!("Sessions.empty_state")),
+                    .flex_1()
+                    .min_h(px(140.0))
+                    .child(empty_state(
+                        icon(AppIcon::Sessions).size(px(20.0)),
+                        rust_i18n::t!("Sessions.empty_state").to_string(),
+                        Some(rust_i18n::t!("Sessions.empty_state_hint").to_string().into()),
+                        cx,
+                    )),
             )
         } else {
             None

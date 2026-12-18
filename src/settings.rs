@@ -137,7 +137,7 @@ fn default_appearance_font_fallback() -> String {
 }
 
 fn default_theme_name() -> String {
-    "Default Dark".to_string()
+    "Caracal Dark".to_string()
 }
 
 impl Default for AppearanceSettings {
@@ -295,7 +295,7 @@ mod tests {
         assert_eq!(settings.terminal.font_fallback1, "Symbols Nerd Font");
         assert_eq!(settings.terminal.font_fallback2, "Sarasa Mono SC");
         assert!(settings.terminal.command_suggestions_enabled);
-        assert_eq!(settings.appearance.theme_name, "Default Dark");
+        assert_eq!(settings.appearance.theme_name, "Caracal Dark");
         assert_eq!(settings.appearance.font_family, "");
         assert_eq!(settings.appearance.font_fallback, "Sarasa Mono SC");
     }
@@ -388,7 +388,7 @@ mod tests {
         assert_eq!(settings.terminal.font_family, "");
         assert_eq!(settings.terminal.font_size, 14.0);
         assert_eq!(settings.terminal.scrollback_lines, 10_000);
-        assert_eq!(settings.appearance.theme_name, "Default Dark");
+        assert_eq!(settings.appearance.theme_name, "Caracal Dark");
         assert_eq!(settings.appearance.font_family, "");
         assert_eq!(settings.appearance.font_fallback, "Sarasa Mono SC");
     }
@@ -417,7 +417,7 @@ mod tests {
         "#;
         let settings: AppSettings =
             toml::from_str(toml_text).expect("old-format settings must still parse");
-        assert_eq!(settings.appearance.theme_name, "Default Dark");
+        assert_eq!(settings.appearance.theme_name, "Caracal Dark");
         assert_eq!(settings.terminal.font_family, "");
         assert_eq!(settings.terminal.font_size, 14.0);
     }

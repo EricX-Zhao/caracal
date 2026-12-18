@@ -23,6 +23,7 @@ mod paths;
 mod quick_commands;
 mod settings;
 mod terminal;
+mod ui;
 mod vault;
 mod webdav;
 mod workspace;
@@ -56,6 +57,7 @@ const BUNDLED_THEMES: &[&str] = &[
     include_str!("../assets/themes/asciinema.json"),
     include_str!("../assets/themes/aurora.json"),
     include_str!("../assets/themes/ayu.json"),
+    include_str!("../assets/themes/caracal.json"),
     include_str!("../assets/themes/catppuccin.json"),
     include_str!("../assets/themes/everforest.json"),
     include_str!("../assets/themes/fahrenheit.json"),
@@ -84,7 +86,7 @@ fn load_bundled_themes(cx: &mut App) {
 }
 
 /// Apply the persisted theme by exact name (e.g. "Ayu Dark", not just a
-/// light/dark mode) — falls back to the built-in Default Dark theme if the
+/// light/dark mode) — falls back to the built-in Caracal Dark theme if the
 /// saved name isn't registered (e.g. `settings.toml` predates this feature,
 /// or names a theme this build no longer bundles).
 fn apply_startup_theme(theme_name: &str, cx: &mut App) {
@@ -128,7 +130,7 @@ fn main() {
         gpui_kit::init(cx);
         load_bundled_themes(cx);
 
-        // Apply the persisted theme by name (defaults to Default Dark if no
+        // Apply the persisted theme by name (defaults to Caracal Dark if no
         // settings.toml exists yet, or it names a theme that isn't
         // registered) — see Settings → Appearance for the full theme list.
         let startup_settings = settings::load();
@@ -265,4 +267,24 @@ fn main() {
         );
         main_window_task.detach_and_log_err(cx);
     });
+}
+
+#[cfg(test)]
+mod theme_bundle_tests {
+    use super::*;
+
+    #[test]
+    fn caracal_theme_bundle_parses_and_registers_both_modes() {
+        let app = gpui_kit::TestAppContext::single();
+        app.update(|cx| {
+            gpui_kit::init(cx);
+            ThemeRegistry::global_mut(cx)
+                .load_themes_from_str(include_str!("../assets/themes/caracal.json"))
+                .expect("Caracal theme JSON is valid");
+            let dark = SharedString::from("Caracal Dark");
+            let light = SharedString::from("Caracal Light");
+            assert!(ThemeRegistry::global(cx).themes().contains_key(&dark));
+            assert!(ThemeRegistry::global(cx).themes().contains_key(&light));
+        });
+    }
 }

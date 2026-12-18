@@ -9,13 +9,14 @@
 //! persisting the layout.
 
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Sizable};
+use gpui_kit::component::Sizable;
 use gpui_kit::{
     App, Div, InteractiveElement, ParentElement, SharedString, Stateful,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 
 use crate::panels::icons::{AppIcon, icon};
+use crate::ui::{UiTokensExt, inset_focus_ring};
 
 /// Which edge bar a panel belongs to.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -94,10 +95,11 @@ pub fn side_items(side: Side) -> &'static [PanelId] {
 /// A single activity-bar button (icon + active indicator + tooltip). Returns a
 /// `Stateful<Div>` so the caller can chain `.on_click(cx.listener(..))`.
 pub fn activity_button(pid: PanelId, active: bool, side: Side, cx: &App) -> Stateful<Div> {
+    let t = cx.ui();
     let text_color = if active {
-        cx.theme().foreground
+        t.colors.text_primary
     } else {
-        cx.theme().muted_foreground
+        t.colors.text_tertiary
     };
     let label = pid.label();
 
@@ -110,8 +112,10 @@ pub fn activity_button(pid: PanelId, active: bool, side: Side, cx: &App) -> Stat
         .w_full()
         .h(px(40.0))
         .text_color(text_color)
-        .when(active, |this| this.bg(cx.theme().list_active))
-        .hover(|s| s.bg(cx.theme().accent).text_color(cx.theme().foreground))
+        .when(active, |this| this.bg(t.colors.surface_active))
+        .hover(|s| s.bg(t.colors.surface_hover).text_color(t.colors.text_primary))
+        .focusable()
+        .focus_visible(move |style| style.shadow(inset_focus_ring(t.colors.ring)))
         // Active indicator bar on the outer edge (matches nyaterm). The button
         // spans the full 44px strip so this sits clear of the centered icon.
         .when(active, |this| {
@@ -122,7 +126,7 @@ pub fn activity_button(pid: PanelId, active: bool, side: Side, cx: &App) -> Stat
                     .bottom_1()
                     .w(px(2.0))
                     .rounded_full()
-                    .bg(cx.theme().primary)
+                    .bg(t.colors.primary)
                     .when(matches!(side, Side::Left), |d| d.left_0())
                     .when(matches!(side, Side::Right), |d| d.right_0()),
             )

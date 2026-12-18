@@ -273,6 +273,9 @@ QuickCommands:
   empty_state:
     zh-CN: "暂无快捷命令，点 + 添加"
     en: "No quick commands yet — click + to add one"
+  empty_state_hint:
+    zh-CN: "把常用命令保存到这里，点击即可发送到当前终端"
+    en: "Save frequently used commands here and click to send them to the active terminal"
   name_placeholder:
     zh-CN: "名称"
     en: "Name"
@@ -365,6 +368,9 @@ CommandHistory:
   empty_state:
     zh-CN: "暂无匹配的历史命令"
     en: "No matching command history"
+  empty_state_hint:
+    zh-CN: "在终端中执行过的命令会出现在这里"
+    en: "Commands you run in a terminal appear here"
   no_terminal_focused:
     zh-CN: "未聚焦任何终端"
     en: "No terminal focused"
@@ -387,6 +393,9 @@ Terminal:
   empty_tabs:
     zh-CN: "没有打开的终端"
     en: "No open terminals"
+  empty_tabs_hint:
+    zh-CN: "在右侧「会话」面板双击已保存的连接即可打开终端"
+    en: "Double-click a saved connection in Sessions to open a terminal"
 Sessions:
   title:
     zh-CN: "会话"
@@ -451,6 +460,9 @@ Sessions:
   empty_state:
     zh-CN: "暂无会话,点 + 新增"
     en: "No sessions yet — click + to add one"
+  empty_state_hint:
+    zh-CN: "保存常用主机，双击即可打开终端"
+    en: "Save your hosts and double-click to open a terminal"
 NewConnectionWindow:
   icon_label:
     zh-CN: "图标"
@@ -594,6 +606,27 @@ Sftp:
   no_transfers:
     zh-CN: "无传输记录"
     en: "No transfers"
+  loading:
+    zh-CN: "加载中…"
+    en: "Loading…"
+  empty_dir:
+    zh-CN: "此目录为空"
+    en: "This folder is empty"
+  empty_dir_hint:
+    zh-CN: "使用上方工具栏上传文件或新建文件夹"
+    en: "Use the toolbar to upload files or create a folder"
+  load_failed:
+    zh-CN: "无法读取目录"
+    en: "Couldn't read this folder"
+  edit_path_tooltip:
+    zh-CN: "编辑路径"
+    en: "Edit path"
+  confirm_path_tooltip:
+    zh-CN: "跳转到路径"
+    en: "Go to path"
+  connect_session_hint:
+    zh-CN: "聚焦一个 SSH 终端后，这里会显示该主机的文件"
+    en: "Focus an SSH terminal to browse that host's files here"
   col_name:
     zh-CN: "名称"
     en: "Name"

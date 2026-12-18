@@ -34,7 +34,7 @@ use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::ScrollableMask;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    ActiveTheme, InteractiveElementExt as _, Root, Sizable, WindowExt, v_flex,
+    InteractiveElementExt as _, Root, Sizable, WindowExt, v_flex,
 };
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, AppContext, Bounds, Context, Div, Entity, EntityId, Focusable,
@@ -64,6 +64,7 @@ use crate::terminal::ssh::{SshConfig, SshSession};
 use crate::terminal::telnet::TelnetConfig;
 use crate::keyring_store::{self, SecretStore};
 use crate::terminal::view::{TerminalView, TerminalViewEvent};
+use crate::ui::{UiTokensExt, inset_focus_ring, tabular_nums};
 use crate::vault;
 
 gpui_kit::actions!(caracal_workspace, [
@@ -1629,8 +1630,9 @@ impl Workspace {
 impl Workspace {
     /// One edge-strip activity bar (single column, full-width).
     fn render_activity_bar(&self, side: Side, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let border = cx.theme().border;
-        let bg = cx.theme().muted;
+        let t = cx.ui();
+        let border = t.colors.hairline;
+        let bg = t.colors.surface_1;
         let active_id = match side {
             Side::Left => self.left_active,
             Side::Right => self.right_active,
@@ -1675,7 +1677,8 @@ impl Workspace {
     /// group (fixed so a sidebar keeps its dragged width when the window
     /// resizes, while the center panel absorbs the change).
     fn render_body(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let border = cx.theme().border;
+        let t = cx.ui();
+        let border = t.colors.hairline;
         let left_view = self.left_active.and_then(|id| self.resolve(id));
         let right_view = self.right_active.and_then(|id| self.resolve(id));
         let show_left = left_view.is_some();
@@ -1696,8 +1699,9 @@ impl Workspace {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_0()
-                .px_0()
+                .gap(t.space.xs)
+                .px(t.space.sm)
+                .h_full()
                 .flex_1()
                 .min_w(px(0.0))
                 .overflow_x_scroll()
@@ -1754,13 +1758,24 @@ impl Workspace {
                     .child(
                         div()
                             .id(("close-center-tab", ix))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(16.0))
                             .flex_shrink_0()
-                            .rounded_sm()
-                            .hover(|s| {
-                                s.bg(cx.theme().danger)
-                                    .text_color(cx.theme().danger_foreground)
+                            .rounded(t.radius.sm)
+                            .opacity(if is_active { 0.7 } else { 0.0 })
+                            .group_hover(SharedString::from(format!("center-tab-{ix}")), |s| {
+                                s.opacity(1.0)
                             })
-                            .child(crate::panels::icons::icon(crate::panels::icons::AppIcon::Delete))
+                            .hover(|s| {
+                                s.bg(t.colors.danger)
+                                    .text_color(t.colors.danger_foreground)
+                            })
+                            .child(
+                                crate::panels::icons::icon(crate::panels::icons::AppIcon::Delete)
+                                    .size(px(12.0)),
+                            )
                             .on_click(cx.listener(move |this, _ev, window, cx| {
                                 cx.stop_propagation();
                                 let panel = this.tab_panels[ix].clone();
@@ -1772,12 +1787,13 @@ impl Workspace {
             div()
                 .relative()
                 .w_full()
+                .h(px(crate::panels::center_tabs::TAB_STRIP_HEIGHT))
                 .flex_shrink_0()
                 .flex()
                 .flex_row()
-                .bg(cx.theme().tab_bar)
+                .bg(t.colors.surface_2)
                 .border_b_1()
-                .border_color(border)
+                .border_color(t.colors.hairline)
                 .child(row)
                 .child(ScrollableMask::vertical_wheel(&self.tab_strip_scroll))
         };
@@ -1875,12 +1891,12 @@ impl Workspace {
             )
     }
 
-    /// Bottom status bar: a right-aligned cursor-position readout for the
-    /// focused terminal (blank when nothing is focused), plus the Settings
-    /// and quick-commands shortcuts — Settings on the left (matching the
-    /// left activity bar it used to sit under) and quick-commands on the
-    /// right next to the cursor readout (matching the right activity bar).
+    /// Bottom status bar: the cursor-position readout for the focused
+    /// terminal, plus the Settings and quick-commands shortcuts. Settings
+    /// sits at the left (matching the left activity bar it used to sit
+    /// under) and quick-commands at the right next to the readout.
     fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = cx.ui();
         let cursor_text = self
             .focused_terminal
             .as_ref()
@@ -1913,35 +1929,44 @@ impl Workspace {
 
         div()
             .w_full()
-            .h(px(22.0))
+            .h(px(24.0))
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
-            .px_1()
-            .bg(cx.theme().muted)
+            .px(t.space.xs)
+            .bg(t.colors.surface_2)
             .border_t_1()
-            .border_color(cx.theme().border)
-            .child(settings)
+            .border_color(t.colors.hairline)
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_1()
+                    .child(settings),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(t.space.xs)
                     .child(
                         div()
-                            .px_1()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
+                            .px(t.space.xs)
+                            .text_size(t.text.xs)
+                            .font_features(tabular_nums())
+                            .text_color(t.colors.text_tertiary)
                             .child(cursor_text),
                     )
+                    .child(div().w(px(1.0)).h(px(12.0)).bg(t.colors.hairline))
                     .child(quick_commands),
             )
     }
 }
 
-/// Compact icon button for the 22px status bar (`settings` / quick-commands).
+/// Compact icon button for the 24px status bar (`settings` / quick-commands).
 fn status_bar_icon_button(
     id: &'static str,
     label: SharedString,
@@ -1949,21 +1974,43 @@ fn status_bar_icon_button(
     active: bool,
     cx: &App,
 ) -> Stateful<Div> {
+    let t = cx.ui();
     div()
         .id(id)
+        .relative()
         .flex()
         .items_center()
         .justify_center()
-        .w(px(22.0))
+        .w(px(24.0))
         .h(px(20.0))
-        .rounded_sm()
+        .rounded(t.radius.md)
         .text_color(if active {
-            cx.theme().foreground
+            t.colors.text_primary
         } else {
-            cx.theme().muted_foreground
+            t.colors.text_tertiary
         })
-        .when(active, |d| d.bg(cx.theme().list_active))
-        .hover(|s| s.bg(cx.theme().accent).text_color(cx.theme().foreground))
+        .when(active, |d| d.bg(t.colors.surface_active))
+        .hover(|s| s.bg(t.colors.surface_hover).text_color(t.colors.text_primary))
+        .focusable()
+        .focus_visible(move |style| style.shadow(inset_focus_ring(t.colors.ring)))
+        .when(active, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .bottom(px(1.0))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .w(px(4.0))
+                            .h(px(2.0))
+                            .rounded_full()
+                            .bg(t.colors.primary),
+                    ),
+            )
+        })
         .child(icon)
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
 }

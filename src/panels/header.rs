@@ -11,15 +11,19 @@
 //! has no dedicated entry point anymore (open a local session from the
 //! 会话 panel instead).
 
-use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::StyledExt;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     App, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
-    WindowButton, WindowButtonLayout, WindowControlArea, div, prelude::FluentBuilder, px,
+    WindowButton, WindowButtonLayout, WindowControlArea, div, linear_color_stop, linear_gradient,
+    prelude::FluentBuilder, px,
 };
 
 use crate::panels::icons::{AppIcon, icon};
+use crate::ui::{UiTokensExt, inset_focus_ring};
+
+const HEADER_HEIGHT: f32 = 40.0;
 
 /// Icon for the maximize/restore button: swaps to the "restore" glyph once
 /// the window is already maximized, so the button always reads as "the
@@ -79,6 +83,7 @@ fn window_control_button(button: WindowButton, is_maximized: bool, cx: &App) -> 
         WindowButton::Maximize => WindowControlArea::Max,
         WindowButton::Close => WindowControlArea::Close,
     };
+    let t = cx.ui();
 
     div()
         .id(button.id())
@@ -90,13 +95,16 @@ fn window_control_button(button: WindowButton, is_maximized: bool, cx: &App) -> 
         .justify_center()
         .w(px(46.0))
         .h_full()
-        .text_color(cx.theme().muted_foreground)
+        .rounded(t.radius.sm)
+        .text_color(t.colors.text_secondary)
         .when(is_close, |d| {
-            d.hover(|s| s.bg(cx.theme().danger).text_color(cx.theme().danger_foreground))
+            d.hover(|s| s.bg(t.colors.danger).text_color(t.colors.danger_foreground))
         })
         .when(!is_close, |d| {
-            d.hover(|s| s.bg(cx.theme().accent).text_color(cx.theme().foreground))
+            d.hover(|s| s.bg(t.colors.surface_hover).text_color(t.colors.text_primary))
         })
+        .focusable()
+        .focus_visible(move |style| style.shadow(inset_focus_ring(t.colors.ring)))
         .child(icon(icon_name))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             window.prevent_default();
@@ -302,13 +310,20 @@ pub fn render_header(
         },
     );
 
+    let t = cx.ui();
+    let header_bg = linear_gradient(
+        180.0,
+        linear_color_stop(t.colors.surface_2, 0.0),
+        linear_color_stop(t.colors.surface_1, 1.0),
+    );
+
     div()
         .relative()
-        .h(px(40.0))
+        .h(px(HEADER_HEIGHT))
         .w_full()
-        .bg(cx.theme().muted)
+        .bg(header_bg)
         .border_b_1()
-        .border_color(cx.theme().border)
+        .border_color(t.colors.hairline)
         // Full-width drag region underneath the overlay row: empty header
         // space drags the window / double-clicks to maximize, while the
         // brand/control hitboxes layered above keep their own clicks. The
@@ -332,8 +347,9 @@ pub fn render_header(
                         .w_full()
                         .min_w(px(0.0))
                         .px(side_reserve)
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
+                        .text_size(t.text.xs)
+                        .font_medium()
+                        .text_color(t.colors.text_secondary)
                         .child(
                             div()
                                 .min_w(px(0.0))
@@ -355,7 +371,7 @@ pub fn render_header(
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .px_2()
+                .px(t.space.sm)
                 .when(is_macos, |d| d.pl(px(78.0)))
                 .child(
                     div()
@@ -370,7 +386,7 @@ pub fn render_header(
                             div()
                                 .id("header-brand")
                                 .flex_shrink_0()
-                                .text_color(cx.theme().foreground)
+                                .text_color(t.colors.primary)
                                 .child(icon(AppIcon::Terminal))
                                 .tooltip(|window, cx| {
                                     Tooltip::new(SharedString::from(rust_i18n::t!(
@@ -385,7 +401,7 @@ pub fn render_header(
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap_2()
+                        .gap_1()
                         .flex_shrink_0()
                         .children(right_controls),
                 ),

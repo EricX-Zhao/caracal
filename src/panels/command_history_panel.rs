@@ -14,6 +14,7 @@ use gpui_kit::{
 
 use crate::command_history;
 use crate::panels::icons::{AppIcon, icon};
+use crate::ui::empty_state;
 use crate::workspace::Workspace;
 
 pub struct CommandHistoryPanel {
@@ -138,13 +139,18 @@ impl Render for CommandHistoryPanel {
         if is_empty {
             list = list.child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size_full()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(rust_i18n::t!("CommandHistory.empty_state")),
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(empty_state(
+                        icon(AppIcon::CommandHistory).size(px(20.0)),
+                        rust_i18n::t!("CommandHistory.empty_state").to_string(),
+                        Some(
+                            rust_i18n::t!("CommandHistory.empty_state_hint")
+                                .to_string()
+                                .into(),
+                        ),
+                        cx,
+                    )),
             );
         } else {
             for (idx, line) in filtered.into_iter().enumerate() {

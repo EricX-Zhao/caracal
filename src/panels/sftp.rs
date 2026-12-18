@@ -34,18 +34,22 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::NotificationType;
 use gpui_kit::component::resizable::{resizable_panel, v_resizable};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::table::{
     Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState,
 };
-use gpui_kit::component::{ActiveTheme, Disableable, IconName, Sizable, WindowExt};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt, WindowExt,
+};
 use gpui_kit::{
-    App, AppContext, AsyncApp, ClipboardItem, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div,
+    App, AppContext, AsyncApp, Background, ClipboardItem, Context, Div, Entity, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Subscription, TextAlign, WeakEntity, Window, div,
     prelude::FluentBuilder, px,
 };
 
 use crate::panels::icons::{AppIcon, icon};
+use crate::ui::{UiTokensExt, empty_state, inset_focus_ring, tabular_nums};
 use crate::workspace::Workspace;
 
 use crate::terminal::ssh::{
@@ -158,6 +162,10 @@ struct FileTableDelegate {
     all_entries: Vec<SftpEntry>,
     entries: Vec<SftpEntry>,
     columns: Vec<Column>,
+    /// Mirrors `TableState::selected_row()` from `TableEvent::SelectRow` so
+    /// `render_tr` can draw the accent stripe without re-reading the table
+    /// entity while it is being updated.
+    selected_row: Option<usize>,
     panel: WeakEntity<SftpPanel>,
 }
 
@@ -166,6 +174,7 @@ impl FileTableDelegate {
         Self {
             all_entries: Vec::new(),
             entries: Vec::new(),
+            selected_row: None,
             columns: vec![
                 Column::new("name", rust_i18n::t!("Sftp.col_name")).width(px(220.)).sortable(),
                 Column::new("size", rust_i18n::t!("Sftp.col_size")).width(px(64.)).sortable().text_right(),
@@ -230,6 +239,51 @@ impl TableDelegate for FileTableDelegate {
         col
     }
 
+    fn th_bg(&self, _col_ix: usize, cx: &App) -> Option<Background> {
+        Some(cx.ui().colors.table_head.into())
+    }
+
+    fn render_th(
+        &mut self,
+        col_ix: usize,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let t = cx.ui();
+        let col = &self.columns[col_ix];
+        let name: SharedString = match col.key.as_ref() {
+            "name" => rust_i18n::t!("Sftp.col_name").into(),
+            "mtime" => rust_i18n::t!("Sftp.col_mtime").into(),
+            "size" => rust_i18n::t!("Sftp.col_size").into(),
+            "perms" => rust_i18n::t!("Sftp.col_perms").into(),
+            other => SharedString::from(other.to_string()),
+        };
+        let is_right = col.align == TextAlign::Right;
+        div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .when(is_right, |d| d.justify_end())
+            .text_size(t.text.xs)
+            .font_medium()
+            .text_color(t.colors.text_secondary)
+            .child(name)
+    }
+
+    fn render_tr(
+        &mut self,
+        row_ix: usize,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        let t = cx.ui();
+        div().id(("row", row_ix)).when(
+            self.selected_row == Some(row_ix),
+            |d| d.border_l_2().border_color(t.colors.primary),
+        )
+    }
+
     fn context_menu(
         &mut self,
         row_ix: usize,
@@ -250,31 +304,65 @@ impl TableDelegate for FileTableDelegate {
         let panel_copy = self.panel.clone();
         let panel_delete = self.panel.clone();
 
-        menu.item(PopupMenuItem::new(rust_i18n::t!("Sftp.open")).on_click(move |_ev, window, cx| {
-            let _ = panel_open.update(cx, |panel, cx| {
-                if is_dir {
-                    panel.enter_dir(&name_for_open, window, cx);
-                } else {
-                    panel.download(&name_for_open, cx);
-                }
-            });
-        }))
-        .item(PopupMenuItem::new(rust_i18n::t!("Sftp.download")).on_click(move |_ev, window, cx| {
-            let _ = panel_download.update(cx, |panel, cx| panel.download_selected(window, cx));
-        }))
-        .item(PopupMenuItem::new(rust_i18n::t!("Sftp.rename")).on_click(move |_ev, window, cx| {
-            let _ = panel_rename.update(cx, |panel, cx| panel.rename_entry(row_ix, window, cx));
-        }))
-        .item(PopupMenuItem::new(rust_i18n::t!("Sftp.properties")).on_click(move |_ev, window, cx| {
-            let _ = panel_properties
-                .update(cx, |panel, cx| panel.show_properties(row_ix, window, cx));
-        }))
-        .item(PopupMenuItem::new(rust_i18n::t!("Sftp.copy_path")).on_click(move |_ev, _window, cx| {
-            let _ = panel_copy.update(cx, |panel, cx| panel.copy_entry_path(row_ix, cx));
-        }))
-        .item(PopupMenuItem::new(rust_i18n::t!("Sftp.delete")).on_click(move |_ev, window, cx| {
-            let _ = panel_delete.update(cx, |panel, cx| panel.delete_selected(window, cx));
-        }))
+        let open_icon = if is_dir {
+            Icon::new(IconName::FolderOpen)
+        } else {
+            Icon::new(IconName::FileText)
+        };
+
+        menu.item(
+            PopupMenuItem::new(rust_i18n::t!("Sftp.open"))
+                .icon(open_icon)
+                .on_click(move |_ev, window, cx| {
+                    let _ = panel_open.update(cx, |panel, cx| {
+                        if is_dir {
+                            panel.enter_dir(&name_for_open, window, cx);
+                        } else {
+                            panel.download(&name_for_open, cx);
+                        }
+                    });
+                }),
+        )
+        .item(
+            PopupMenuItem::new(rust_i18n::t!("Sftp.download"))
+                .icon(icon(AppIcon::Download))
+                .on_click(move |_ev, window, cx| {
+                    let _ = panel_download.update(cx, |panel, cx| panel.download_selected(window, cx));
+                }),
+        )
+        .separator()
+        .item(
+            PopupMenuItem::new(rust_i18n::t!("Sftp.rename"))
+                .icon(icon(AppIcon::Pencil))
+                .on_click(move |_ev, window, cx| {
+                    let _ = panel_rename.update(cx, |panel, cx| panel.rename_entry(row_ix, window, cx));
+                }),
+        )
+        .item(
+            PopupMenuItem::new(rust_i18n::t!("Sftp.properties"))
+                .icon(Icon::new(IconName::Info))
+                .on_click(move |_ev, window, cx| {
+                    let _ = panel_properties
+                        .update(cx, |panel, cx| panel.show_properties(row_ix, window, cx));
+                }),
+        )
+        .separator()
+        .item(
+            PopupMenuItem::new(rust_i18n::t!("Sftp.copy_path"))
+                .icon(Icon::new(IconName::Copy))
+                .on_click(move |_ev, _window, cx| {
+                    let _ = panel_copy.update(cx, |panel, cx| panel.copy_entry_path(row_ix, cx));
+                }),
+        )
+        .separator()
+        .item(
+            PopupMenuItem::new(rust_i18n::t!("Sftp.delete"))
+                .icon(icon(AppIcon::Delete))
+                .danger()
+                .on_click(move |_ev, window, cx| {
+                    let _ = panel_delete.update(cx, |panel, cx| panel.delete_selected(window, cx));
+                }),
+        )
     }
 
     fn render_td(
@@ -284,6 +372,7 @@ impl TableDelegate for FileTableDelegate {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
+        let t = cx.ui();
         let entry = &self.entries[row_ix];
         let col = &self.columns[col_ix];
 
@@ -294,44 +383,44 @@ impl TableDelegate for FileTableDelegate {
                 } else {
                     entry.name.clone()
                 };
-                let file_icon = if entry.is_dir {
-                    AppIcon::Folder
+                let (file_icon, icon_color) = if entry.is_dir {
+                    (AppIcon::Folder, t.colors.primary)
                 } else {
-                    AppIcon::NewFile
+                    (AppIcon::NewFile, t.colors.text_tertiary)
                 };
                 div()
                     .w_full()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap_1()
+                    .gap(t.space.sm)
                     .overflow_hidden()
-                    .child(
-                        icon(file_icon)
-                            .size(px(12.0))
-                            .text_color(cx.theme().muted_foreground),
-                    )
+                    .child(icon(file_icon).size(px(14.0)).text_color(icon_color))
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
                             .overflow_hidden()
                             .text_ellipsis()
+                            .text_color(t.colors.text_primary)
+                            .when(entry.is_dir, |d| d.font_medium())
                             .child(SharedString::from(display_name)),
                     )
                     .into_any_element()
             }
             "mtime" => div()
                 .w_full()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
+                .text_size(t.text.xs)
+                .font_features(tabular_nums())
+                .text_color(t.colors.text_tertiary)
                 .child(SharedString::from(human_mtime(entry.mtime)))
                 .into_any_element(),
             "size" => div()
                 .w_full()
-                .text_xs()
+                .text_size(t.text.xs)
+                .font_features(tabular_nums())
                 .text_right()
-                .text_color(cx.theme().muted_foreground)
+                .text_color(t.colors.text_tertiary)
                 .child(SharedString::from(if entry.is_dir {
                     "—".to_string()
                 } else {
@@ -340,8 +429,8 @@ impl TableDelegate for FileTableDelegate {
                 .into_any_element(),
             "perms" => div()
                 .w_full()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
+                .text_size(t.text.xs)
+                .text_color(t.colors.text_tertiary)
                 .child(SharedString::from(human_perms(entry.perms)))
                 .into_any_element(),
             _ => div().into_any_element(),
@@ -383,6 +472,12 @@ pub struct SftpPanel {
     read_dir_seq: u64,
     table_state: Entity<TableState<FileTableDelegate>>,
     status: String,
+    /// True while a `read_dir` request is in flight (drives the loading
+    /// placeholder and the status row spinner).
+    loading: bool,
+    /// When true the path bar shows the editable input instead of the
+    /// breadcrumb trail (toggled by the pencil button / Enter / blur).
+    path_editing: bool,
     transfers: Vec<Transfer>,
     path_input: Option<Entity<InputState>>,
     _path_sub: Option<Subscription>,
@@ -428,7 +523,9 @@ impl SftpPanel {
             path: ".".to_string(),
             read_dir_seq: 0,
             table_state,
-            status: "Loading…".to_string(),
+            status: String::new(),
+            loading: true,
+            path_editing: false,
             transfers: Vec::new(),
             path_input: None,
             _path_sub: None,
@@ -490,13 +587,33 @@ impl SftpPanel {
             s.set_value(initial, window, cx);
         });
         let sub = cx.subscribe_in(&entity, window, |this, _state, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                this.commit_path(window, cx);
+            match event {
+                InputEvent::PressEnter { .. } => this.commit_path(window, cx),
+                InputEvent::Blur => {
+                    if this.path_editing {
+                        this.path_editing = false;
+                        cx.notify();
+                    }
+                }
+                _ => {}
             }
         });
         self._path_sub = Some(sub);
         self.path_input = Some(entity.clone());
         entity
+    }
+
+    /// Replaces the breadcrumb row with the path input and focuses it.
+    fn begin_path_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.path_editing = true;
+        if let Some(input) = &self.path_input {
+            let path = self.path.clone();
+            input.update(cx, |state, cx| {
+                state.set_value(path, window, cx);
+                state.focus(window, cx);
+            });
+        }
+        cx.notify();
     }
 
     /// Shared navigation: set `self.path`, push it onto `history` (skipping
@@ -512,7 +629,6 @@ impl SftpPanel {
             }
         }
         self.path = path;
-        self.status = "Loading…".to_string();
         self.sync_path_input(window, cx);
         self.refresh(cx);
         cx.notify();
@@ -529,6 +645,7 @@ impl SftpPanel {
         } else {
             raw.trim().to_string()
         };
+        self.path_editing = false;
         self.navigate_to(new, window, cx);
     }
 
@@ -536,6 +653,8 @@ impl SftpPanel {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.read_dir_seq = self.read_dir_seq.wrapping_add(1);
         let seq = self.read_dir_seq;
+        self.loading = true;
+        self.status.clear();
         let rx = self.session.sftp_read_dir(self.path.clone());
         let table_state = self.table_state.clone();
         cx.spawn(async move |this, cx| {
@@ -546,13 +665,14 @@ impl SftpPanel {
                 if this.read_dir_seq != seq {
                     return;
                 }
+                this.loading = false;
                 match result {
                     Ok(Ok(entries)) => {
-                        this.status = format!("{} item(s)", entries.len());
                         let show_hidden = this.show_hidden;
                         table_state.update(cx, |state, cx| {
                             state.delegate_mut().all_entries = entries;
                             state.delegate_mut().apply_hidden_filter(show_hidden);
+                            state.delegate_mut().selected_row = None;
                             state.refresh(cx);
                         });
                     }
@@ -1584,13 +1704,13 @@ impl Render for SftpPlaceholder {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .track_focus(&self.focus_handle)
-            .flex()
-            .items_center()
-            .justify_center()
             .size_full()
-            .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .child(rust_i18n::t!("Sftp.connect_session_to_browse"))
+            .child(empty_state(
+                icon(AppIcon::Terminal).size(px(18.0)),
+                rust_i18n::t!("Sftp.connect_session_to_browse").to_string(),
+                Some(rust_i18n::t!("Sftp.connect_session_hint").to_string().into()),
+                cx,
+            ))
     }
 }
 
@@ -1671,21 +1791,24 @@ impl Render for SftpPanel {
 
 impl SftpPanel {
     fn render_title_bar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = cx.ui();
         div()
             .flex()
             .flex_row()
             .items_center()
-            .px_3()
-            .py_2()
+            .px(t.space.md)
+            .py(t.space.sm)
             .border_b_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().muted)
-            .text_sm()
-            .text_color(cx.theme().foreground)
+            .border_color(t.colors.hairline)
+            .bg(t.colors.surface_2)
+            .text_size(t.text.xs)
+            .font_medium()
+            .text_color(t.colors.text_secondary)
             .child(rust_i18n::t!("Sftp.file_browser_title"))
     }
 
     fn render_pending_op_row(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = cx.ui();
         let Some((kind, input)) = self.pending_op.as_ref() else {
             return div().into_any_element();
         };
@@ -1708,16 +1831,16 @@ impl SftpPanel {
             .flex()
             .flex_row()
             .items_center()
-            .gap_1()
-            .px_3()
-            .py_1()
+            .gap(t.space.sm)
+            .px(t.space.md)
+            .py(t.space.sm)
             .border_b_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background)
+            .border_color(t.colors.hairline)
+            .bg(t.colors.surface_1)
             .child(
                 div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_size(t.text.xs)
+                    .text_color(t.colors.text_tertiary)
                     .child(label),
             )
             .child(div().flex_1().child(Input::new(input).xsmall()))
@@ -1725,21 +1848,22 @@ impl SftpPanel {
     }
 
     fn render_toolbar(&self, _window: &mut Window, cx: &Context<Self>) -> impl IntoElement {
+        let t = cx.ui();
         let has_selection = self.table_state.read(cx).selected_row().is_some();
 
         div()
             .flex()
             .flex_row()
             .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
+            .gap(t.space.xs)
+            .px(t.space.sm)
+            .py(t.space.xs)
             .w_full()
             .min_w(px(0.0))
             .overflow_hidden()
             .border_b_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background)
+            .border_color(t.colors.hairline)
+            .bg(t.colors.surface_1)
             .child(
                 // Leading actions live in a clipping cluster. The old
                 // `.flex_1()` spacer collapsed to zero when the sidebar
@@ -1844,17 +1968,114 @@ impl SftpPanel {
         path_input: &Entity<InputState>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
+        let t = cx.ui();
+        let path_widget: gpui_kit::AnyElement = if self.path_editing {
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(Input::new(path_input).xsmall())
+                .into_any_element()
+        } else {
+            let weak = cx.entity().downgrade();
+            let crumbs = remote_crumbs(&self.path);
+            let total = crumbs.len();
+            let mut row = div()
+                .id("sftp-breadcrumbs")
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(2.0))
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden();
+            for (ix, (label, target)) in crumbs.into_iter().enumerate() {
+                let is_last = ix + 1 == total;
+                if ix > 0 {
+                    row = row.child(
+                        icon(AppIcon::ChevronRight)
+                            .size(px(10.0))
+                            .text_color(t.colors.text_tertiary),
+                    );
+                }
+                if target.is_empty() {
+                    row = row.child(
+                        div()
+                            .px(t.space.xs)
+                            .text_size(t.text.xs)
+                            .text_color(t.colors.text_tertiary)
+                            .child(label),
+                    );
+                } else {
+                    let weak = weak.clone();
+                    row = row.child(
+                        div()
+                            .id(SharedString::from(format!("sftp-crumb-{ix}")))
+                            .flex()
+                            .items_center()
+                            .min_w(px(0.0))
+                            .px(px(4.0))
+                            .py(px(2.0))
+                            .rounded(t.radius.sm)
+                            .text_size(t.text.xs)
+                            .when(is_last, |d| {
+                                d.font_medium().text_color(t.colors.text_primary)
+                            })
+                            .when(!is_last, |d| d.text_color(t.colors.text_secondary))
+                            .hover(|s| {
+                                s.bg(t.colors.surface_hover)
+                                    .text_color(t.colors.text_primary)
+                            })
+                            .focusable()
+                            .focus_visible(move |style| {
+                                style.shadow(inset_focus_ring(t.colors.ring))
+                            })
+                            .child(
+                                div()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(label),
+                            )
+                            .on_click(move |_ev, window, cx| {
+                                let target = target.clone();
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.navigate_to(target, window, cx)
+                                });
+                            }),
+                    );
+                }
+            }
+            row.into_any_element()
+        };
+
+        let edit_button = if self.path_editing {
+            Button::new("sftp-confirm-path")
+                .xsmall()
+                .ghost()
+                .icon(IconName::Check)
+                .tooltip(rust_i18n::t!("Sftp.confirm_path_tooltip"))
+                .on_click(cx.listener(|this, _, window, cx| this.commit_path(window, cx)))
+        } else {
+            Button::new("sftp-edit-path")
+                .xsmall()
+                .ghost()
+                .icon(icon(AppIcon::Pencil))
+                .tooltip(rust_i18n::t!("Sftp.edit_path_tooltip"))
+                .on_click(cx.listener(|this, _, window, cx| this.begin_path_edit(window, cx)))
+        };
+
         div()
             .flex()
             .flex_row()
             .items_center()
-            .gap_1()
-            .px_3()
-            .py_1()
+            .gap(t.space.xs)
+            .px(t.space.sm)
+            .py(t.space.xs)
             .border_b_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background)
-            .child(div().flex_1().child(Input::new(path_input).xsmall()))
+            .border_color(t.colors.hairline)
+            .bg(t.colors.surface_1)
+            .child(path_widget)
+            .child(edit_button)
             .child(
                 Button::new("sftp-copy-path")
                     .xsmall()
@@ -1915,23 +2136,65 @@ impl SftpPanel {
             )
     }
 
-    fn render_file_list(&self, _cx: &Context<Self>) -> impl IntoElement {
+    fn render_file_list(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = cx.ui();
+        let count = self.table_state.read(cx).delegate().entries.len();
+
+        let content = if self.loading && count == 0 {
+            div()
+                .size_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(t.space.sm)
+                .child(Spinner::new().small().color(t.colors.primary))
+                .child(
+                    div()
+                        .text_size(t.text.xs)
+                        .text_color(t.colors.text_tertiary)
+                        .child(rust_i18n::t!("Sftp.loading").to_string()),
+                )
+                .into_any_element()
+        } else if count == 0 && !self.status.is_empty() {
+            empty_state(
+                icon(AppIcon::Folder).size(px(18.0)),
+                rust_i18n::t!("Sftp.load_failed").to_string(),
+                Some(self.status.clone().into()),
+                cx,
+            )
+            .into_any_element()
+        } else if count == 0 {
+            empty_state(
+                icon(AppIcon::Folder).size(px(18.0)),
+                rust_i18n::t!("Sftp.empty_dir").to_string(),
+                Some(rust_i18n::t!("Sftp.empty_dir_hint").to_string().into()),
+                cx,
+            )
+            .into_any_element()
+        } else {
+            div()
+                .size_full()
+                // Horizontal scrollbar disabled: gpui-component's DataTable
+                // draws it as an absolute overlay pinned to the table's bottom
+                // edge (not a layout participant), so in a narrow sidebar it
+                // paints on top of the last visible row. The Name column
+                // ellipsis-truncates instead.
+                .child(
+                    DataTable::new(&self.table_state)
+                        .small()
+                        .bordered(false)
+                        .stripe(false)
+                        .scrollbar_visible(true, false),
+                )
+                .into_any_element()
+        };
+
         div()
             .flex_1()
             .min_w(px(0.0))
             .min_h(px(0.0))
-            // Horizontal scrollbar disabled: gpui-component's DataTable draws
-            // it as an `.absolute()` overlay pinned to the table's bottom
-            // edge (not a layout participant that reserves its own space),
-            // so whenever the 4 columns' total width exceeds a narrow SFTP
-            // panel, the bar paints on top of the last visible row instead
-            // of beside it. The Name column already ellipsis-truncates
-            // (min_w(0)+overflow_hidden+text_ellipsis in `render_td`) and
-            // the other three columns are short, fixed-width fields, so
-            // losing horizontal scroll costs little — widening the panel
-            // (or the resizable Name column) is still how you'd recover a
-            // truly clipped value.
-            .child(DataTable::new(&self.table_state).scrollbar_visible(true, false))
+            .child(content)
     }
 
     /// Wire up table event handlers (double-click to enter/download). Called
@@ -1960,6 +2223,11 @@ impl SftpPanel {
                 TableEvent::RightClickedRow(Some(ix)) => {
                     select_row_for_context_menu(&table_state, *ix, cx);
                 }
+                TableEvent::SelectRow(ix) => {
+                    table_state.update(cx, |state, _cx| {
+                        state.delegate_mut().selected_row = Some(*ix);
+                    });
+                }
                 // `TableState::refresh` (called on every directory load —
                 // `SftpPanel::refresh`/`toggle_hidden_files`) rebuilds its
                 // column layout from `FileTableDelegate::columns`, not from
@@ -1982,6 +2250,7 @@ impl SftpPanel {
     }
 
     fn render_status_row(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = cx.ui();
         let (count, total_bytes) = {
             let state = self.table_state.read(cx);
             let entries = &state.delegate().entries;
@@ -1990,21 +2259,44 @@ impl SftpPanel {
             (count, total_bytes)
         };
         let summary = rust_i18n::t!("Sftp.status_row", count = count, size = human_size(total_bytes));
+        let content: gpui_kit::AnyElement = if self.loading {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(t.space.xs)
+                .child(Spinner::new().xsmall().color(t.colors.text_tertiary))
+                .child(
+                    div()
+                        .text_size(t.text.xs)
+                        .text_color(t.colors.text_tertiary)
+                        .child(rust_i18n::t!("Sftp.loading").to_string()),
+                )
+                .into_any_element()
+        } else if !self.status.is_empty() {
+            div()
+                .text_size(t.text.xs)
+                .text_color(t.colors.danger)
+                .child(SharedString::from(self.status.clone()))
+                .into_any_element()
+        } else {
+            div()
+                .text_size(t.text.xs)
+                .font_features(tabular_nums())
+                .text_color(t.colors.text_tertiary)
+                .child(SharedString::from(summary))
+                .into_any_element()
+        };
         div()
             .flex()
             .flex_row()
             .items_center()
-            .px_3()
-            .py_1()
+            .px(t.space.md)
+            .py(t.space.xs)
             .border_t_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().muted)
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(SharedString::from(summary)),
-            )
+            .border_color(t.colors.hairline)
+            .bg(t.colors.surface_2)
+            .child(content)
     }
 
     /// A thin, always-present strip below the file list — right-clicking it
@@ -2019,11 +2311,14 @@ impl SftpPanel {
     /// `stop_propagation()`. `sessions.rs`'s `render_blank_area` solves the
     /// identical problem the same way, for its own (non-virtualized) list.
     fn render_blank_area(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = cx.ui();
         let weak = cx.entity().downgrade();
         div()
             .id("sftp-blank-area")
-            .h(px(28.0))
+            .h(px(24.0))
             .flex_shrink_0()
+            .bg(t.colors.surface_1)
+            .hover(|s| s.bg(t.colors.surface_hover))
             .context_menu(move |menu, _window, _cx| {
                 let new_file = weak.clone();
                 let new_folder = weak.clone();
@@ -2031,40 +2326,56 @@ impl SftpPanel {
                 let upload = weak.clone();
                 let upload_dir = weak.clone();
                 let copy_path = weak.clone();
-                menu.item(PopupMenuItem::new(rust_i18n::t!("Sftp.new_file_tooltip")).on_click(
-                    move |_ev, window, cx| {
-                        let _ = new_file.update(cx, |panel, cx| panel.new_file(window, cx));
-                    },
-                ))
-                .item(PopupMenuItem::new(rust_i18n::t!("Sftp.new_folder_tooltip")).on_click(
-                    move |_ev, window, cx| {
-                        let _ = new_folder.update(cx, |panel, cx| panel.new_folder(window, cx));
-                    },
-                ))
-                .item(PopupMenuItem::new(rust_i18n::t!("Sftp.refresh_tooltip")).on_click(
-                    move |_ev, _window, cx| {
-                        let _ = refresh.update(cx, |panel, cx| panel.refresh(cx));
-                    },
-                ))
-                .item(PopupMenuItem::new(rust_i18n::t!("Sftp.upload_tooltip")).on_click(
-                    move |_ev, _window, cx| {
-                        let _ = upload.update(cx, |panel, cx| panel.upload(cx));
-                    },
-                ))
-                .item(PopupMenuItem::new(rust_i18n::t!("Sftp.upload_folder_tooltip")).on_click(
-                    move |_ev, _window, cx| {
-                        let _ = upload_dir.update(cx, |panel, cx| panel.upload_dir(cx));
-                    },
-                ))
-                .item(PopupMenuItem::new(rust_i18n::t!("Sftp.copy_path")).on_click(
-                    move |_ev, _window, cx| {
-                        let _ = copy_path.update(cx, |panel, cx| panel.copy_path(cx));
-                    },
-                ))
+                menu.item(
+                    PopupMenuItem::new(rust_i18n::t!("Sftp.new_file_tooltip"))
+                        .icon(icon(AppIcon::NewFile))
+                        .on_click(move |_ev, window, cx| {
+                            let _ = new_file.update(cx, |panel, cx| panel.new_file(window, cx));
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(rust_i18n::t!("Sftp.new_folder_tooltip"))
+                        .icon(icon(AppIcon::NewFolder))
+                        .on_click(move |_ev, window, cx| {
+                            let _ = new_folder.update(cx, |panel, cx| panel.new_folder(window, cx));
+                        }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(rust_i18n::t!("Sftp.refresh_tooltip"))
+                        .icon(icon(AppIcon::Refresh))
+                        .on_click(move |_ev, _window, cx| {
+                            let _ = refresh.update(cx, |panel, cx| panel.refresh(cx));
+                        }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(rust_i18n::t!("Sftp.upload_tooltip"))
+                        .icon(icon(AppIcon::Upload))
+                        .on_click(move |_ev, _window, cx| {
+                            let _ = upload.update(cx, |panel, cx| panel.upload(cx));
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(rust_i18n::t!("Sftp.upload_folder_tooltip"))
+                        .icon(icon(AppIcon::UploadFolder))
+                        .on_click(move |_ev, _window, cx| {
+                            let _ = upload_dir.update(cx, |panel, cx| panel.upload_dir(cx));
+                        }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(rust_i18n::t!("Sftp.copy_path"))
+                        .icon(Icon::new(IconName::Copy))
+                        .on_click(move |_ev, _window, cx| {
+                            let _ = copy_path.update(cx, |panel, cx| panel.copy_path(cx));
+                        }),
+                )
             })
     }
 
     fn render_transfer_header(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = cx.ui();
         let has_completed = self.transfers.iter().any(|t| {
             matches!(
                 t.status,
@@ -2078,12 +2389,14 @@ impl SftpPanel {
             .flex()
             .flex_row()
             .items_center()
-            .px_3()
-            .py_1()
+            .px(t.space.md)
+            .py(t.space.xs)
             .border_t_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().muted)
-            .text_color(cx.theme().foreground)
+            .border_color(t.colors.hairline)
+            .bg(t.colors.surface_2)
+            .text_size(t.text.xs)
+            .font_medium()
+            .text_color(t.colors.text_secondary)
             .child(div().flex_1().child(rust_i18n::t!("Sftp.file_transfers_header")))
             .child(
                 Button::new("sftp-clear-completed-transfers")
@@ -2097,17 +2410,17 @@ impl SftpPanel {
     }
 
     fn render_transfer_body(&self, cx: &Context<Self>) -> impl IntoElement {
+        let tokens = cx.ui();
         if self.transfers.is_empty() {
             div()
                 .flex_1()
                 .min_h(px(0.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .py_4()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(rust_i18n::t!("Sftp.no_transfers"))
+                .child(empty_state(
+                    icon(AppIcon::Download).size(px(16.0)),
+                    rust_i18n::t!("Sftp.no_transfers").to_string(),
+                    None,
+                    cx,
+                ))
                 .into_any_element()
         } else {
             let weak_panel = cx.entity().downgrade();
@@ -2175,10 +2488,10 @@ impl SftpPanel {
                     .flex()
                     .flex_col()
                     .gap_0p5()
-                    .px_3()
-                    .py_1()
+                    .px(tokens.space.md)
+                    .py(tokens.space.sm)
                     .border_b_1()
-                    .border_color(cx.theme().border)
+                    .border_color(tokens.colors.hairline)
                     .child(
                         // Name gets its own full-width row (rather than
                         // sharing one with the status text) so a long
@@ -2198,8 +2511,8 @@ impl SftpPanel {
                             .gap_1()
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
+                                    .text_size(tokens.text.xs)
+                                    .text_color(tokens.colors.text_tertiary)
                                     .child(label),
                             )
                             .child(
@@ -2208,8 +2521,8 @@ impl SftpPanel {
                                     .min_w(px(0.0))
                                     .overflow_hidden()
                                     .text_ellipsis()
-                                    .text_xs()
-                                    .text_color(cx.theme().foreground)
+                                    .text_size(tokens.text.xs)
+                                    .text_color(tokens.colors.text_primary)
                                     .child(SharedString::from(t.name.clone())),
                             )
                             .when(is_running, |d| {
@@ -2232,8 +2545,9 @@ impl SftpPanel {
                             .min_w(px(0.0))
                             .overflow_hidden()
                             .text_ellipsis()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
+                            .text_size(tokens.text.xs)
+                            .font_features(tabular_nums())
+                            .text_color(tokens.colors.text_tertiary)
                             .child(SharedString::from(status_text)),
                     )
                     .child(
@@ -2241,7 +2555,7 @@ impl SftpPanel {
                             .h(px(3.0))
                             .w_full()
                             .rounded_sm()
-                            .bg(cx.theme().border)
+                            .bg(tokens.colors.border)
                             .child(
                                 div()
                                     .h_full()
@@ -2381,28 +2695,29 @@ impl SftpPanel {
         &self,
         cx: &Context<Self>,
     ) -> impl IntoElement {
+        let t = cx.ui();
         let path_str = self.download_dir.to_string_lossy().to_string();
         div()
             .flex()
             .flex_row()
             .items_center()
-            .gap_1()
-            .px_3()
-            .py_1()
+            .gap(t.space.xs)
+            .px(t.space.md)
+            .py(t.space.xs)
             .border_t_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().muted)
+            .border_color(t.colors.hairline)
+            .bg(t.colors.surface_2)
             .child(
                 div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_size(t.text.xs)
+                    .text_color(t.colors.text_tertiary)
                     .child(rust_i18n::t!("Sftp.download_to_prefix")),
             )
             .child(
                 div()
                     .flex_1()
-                    .text_xs()
-                    .text_color(cx.theme().foreground)
+                    .text_size(t.text.xs)
+                    .text_color(t.colors.text_secondary)
                     .overflow_hidden()
                     .text_ellipsis()
                     .child(SharedString::from(path_str)),
@@ -2446,6 +2761,37 @@ fn remote_parent(path: &str) -> String {
         Some(i) => path[..i].to_string(),
         None => ".".to_string(),
     }
+}
+
+/// Split a remote path into `(label, target)` breadcrumb segments. Relative
+/// paths (`.`, `~`, `foo`) stay a single segment. Deep paths are compressed to
+/// `first / … / last-two` so the bar stays readable in a narrow sidebar.
+fn remote_crumbs(path: &str) -> Vec<(String, String)> {
+    let path = path.trim();
+    if path.is_empty() {
+        return vec![(".".to_string(), ".".to_string())];
+    }
+    if !path.starts_with('/') {
+        return vec![(path.to_string(), path.to_string())];
+    }
+
+    let mut crumbs: Vec<(String, String)> = vec![("/".to_string(), "/".to_string())];
+    let mut acc = String::new();
+    for part in path.split('/').filter(|p| !p.is_empty()) {
+        acc.push('/');
+        acc.push_str(part);
+        crumbs.push((part.to_string(), acc.clone()));
+    }
+
+    if crumbs.len() > 5 {
+        let tail = crumbs.split_off(crumbs.len() - 2);
+        let mut compressed = Vec::with_capacity(4);
+        compressed.extend(crumbs.into_iter().take(1));
+        compressed.push(("…".to_string(), String::new()));
+        compressed.extend(tail);
+        return compressed;
+    }
+    crumbs
 }
 
 /// Bounds for the Name column's auto-fit width — narrower than the min
@@ -2716,6 +3062,40 @@ mod name_column_width_tests {
     fn one_absurdly_long_name_clamps_to_max_width_instead_of_dominating() {
         let entries = vec![entry(&"x".repeat(500), false)];
         assert_eq!(fit_name_column_width(&entries), px(NAME_COL_MAX_WIDTH));
+    }
+}
+
+#[cfg(test)]
+mod breadcrumb_tests {
+    use super::*;
+
+    #[test]
+    fn absolute_path_builds_cumulative_targets() {
+        assert_eq!(
+            remote_crumbs("/home/user/proj"),
+            vec![
+                ("/".to_string(), "/".to_string()),
+                ("home".to_string(), "/home".to_string()),
+                ("user".to_string(), "/home/user".to_string()),
+                ("proj".to_string(), "/home/user/proj".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn relative_paths_stay_a_single_segment() {
+        assert_eq!(remote_crumbs("."), vec![(".".to_string(), ".".to_string())]);
+        assert_eq!(remote_crumbs("~"), vec![("~".to_string(), "~".to_string())]);
+    }
+
+    #[test]
+    fn deep_paths_compress_the_middle_segments() {
+        let crumbs = remote_crumbs("/a/b/c/d/e/f");
+        assert_eq!(crumbs.len(), 4);
+        assert_eq!(crumbs[0], ("/".to_string(), "/".to_string()));
+        assert_eq!(crumbs[1], ("…".to_string(), String::new()));
+        assert_eq!(crumbs[2], ("e".to_string(), "/a/b/c/d/e".to_string()));
+        assert_eq!(crumbs[3], ("f".to_string(), "/a/b/c/d/e/f".to_string()));
     }
 }
 
