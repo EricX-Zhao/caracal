@@ -6,8 +6,8 @@
 //! what makes this row the *only* title bar the user sees.
 //!
 //! No menu bar: File/Terminal's only real content was Settings and "新建本地
-//! 终端" — Settings now has its own icon button at the bottom of the left
-//! activity bar (`activity_bar.rs`'s `settings_button`), and "新建本地终端"
+//! 终端" — Settings now has its own icon button at the bottom of the status
+//! bar (`workspace.rs`'s `status_bar_icon_button`), and "新建本地终端"
 //! has no dedicated entry point anymore (open a local session from the
 //! 会话 panel instead).
 

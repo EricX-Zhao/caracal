@@ -32,19 +32,22 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::notification::NotificationType;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::ScrollableMask;
-use gpui_kit::component::{ActiveTheme, InteractiveElementExt as _, Root, WindowExt, v_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{
+    ActiveTheme, InteractiveElementExt as _, Root, Sizable, WindowExt, v_flex,
+};
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, EntityId, Focusable, Font,
-    FontFallbacks, InteractiveElement, IntoElement, ParentElement, Pixels, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window,
-    WindowBounds, WindowHandle, WindowOptions, div, font, prelude::FluentBuilder, px, size,
+    AnyView, AnyWindowHandle, App, AppContext, Bounds, Context, Div, Entity, EntityId, Focusable,
+    Font, FontFallbacks, InteractiveElement, IntoElement, ParentElement, Pixels, Render,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled, Subscription, Task,
+    WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, font,
+    prelude::FluentBuilder, px, size,
 };
 
 use crate::config;
-use crate::panels::activity_bar::{
-    PanelId, Side, activity_button, quick_commands_button, settings_button, side_items,
-};
+use crate::panels::activity_bar::{PanelId, Side, activity_button, side_items};
 use crate::panels::header::render_header;
+use crate::panels::icons::{AppIcon, icon};
 use crate::panels::quick_commands_panel::QuickCommandsPanel;
 use crate::panels::sessions::{SessionsEvent, SessionsPanel};
 use crate::panels::settings_window::SettingsWindow;
@@ -1651,30 +1654,6 @@ impl Workspace {
             );
         }
 
-        // Quick-commands toggle: pinned to the bottom of the right bar (a
-        // spacer above pushes it down), separate from the PanelId-backed
-        // buttons above since it toggles a bottom drawer, not a side slot.
-        if matches!(side, Side::Right) {
-            col = col.child(div().flex_1()).child(
-                quick_commands_button(self.show_quick_commands, cx).on_click(cx.listener(
-                    |this, _ev, _window, cx| {
-                        this.show_quick_commands = !this.show_quick_commands;
-                        cx.notify();
-                    },
-                )),
-            );
-        }
-
-        // Settings shortcut: pinned to the bottom of the left bar (mirrors
-        // quick-commands' placement on the right) — opens the standalone
-        // Settings window, not a side-panel slot.
-        if matches!(side, Side::Left) {
-            col = col.child(div().flex_1()).child(
-                settings_button(cx)
-                    .on_click(cx.listener(|this, _ev, window, cx| this.open_settings(window, cx))),
-            );
-        }
-
         div()
             .flex()
             .flex_col()
@@ -1912,24 +1891,81 @@ impl Workspace {
             })
             .unwrap_or_default();
 
+        let settings = status_bar_icon_button(
+            "status-settings",
+            SharedString::from(rust_i18n::t!("ActivityBar.settings_tooltip")),
+            icon(AppIcon::Settings).small(),
+            false,
+            cx,
+        )
+        .on_click(cx.listener(|this, _ev, window, cx| this.open_settings(window, cx)));
+        let quick_commands = status_bar_icon_button(
+            "status-quick-commands",
+            SharedString::from(rust_i18n::t!("ActivityBar.quick_commands_tooltip")),
+            icon(AppIcon::QuickCmd).small(),
+            self.show_quick_commands,
+            cx,
+        )
+        .on_click(cx.listener(|this, _ev, _window, cx| {
+            this.show_quick_commands = !this.show_quick_commands;
+            cx.notify();
+        }));
+
         div()
             .w_full()
             .h(px(22.0))
             .flex()
             .flex_row()
             .items_center()
-            .justify_end()
-            .px_2()
+            .justify_between()
+            .px_1()
             .bg(cx.theme().muted)
             .border_t_1()
             .border_color(cx.theme().border)
+            .child(settings)
             .child(
                 div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(cursor_text),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .px_1()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(cursor_text),
+                    )
+                    .child(quick_commands),
             )
     }
+}
+
+/// Compact icon button for the 22px status bar (`settings` / quick-commands).
+fn status_bar_icon_button(
+    id: &'static str,
+    label: SharedString,
+    icon: impl IntoElement,
+    active: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(22.0))
+        .h(px(20.0))
+        .rounded_sm()
+        .text_color(if active {
+            cx.theme().foreground
+        } else {
+            cx.theme().muted_foreground
+        })
+        .when(active, |d| d.bg(cx.theme().list_active))
+        .hover(|s| s.bg(cx.theme().accent).text_color(cx.theme().foreground))
+        .child(icon)
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
 }
 
 impl Render for Workspace {
