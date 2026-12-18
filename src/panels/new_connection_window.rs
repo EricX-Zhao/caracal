@@ -69,6 +69,8 @@ pub struct NewConnectionWindow {
     private_key_passphrase: Entity<InputState>,
     shell_path: Entity<InputState>,
     working_dir: Entity<InputState>,
+    wsl_distro: Entity<InputState>,
+    wsl_user: Entity<InputState>,
     serial_port: Entity<InputState>,
     baud_rate: Entity<InputState>,
     data_bits: u8,
@@ -195,6 +197,24 @@ impl NewConnectionWindow {
                         conn.as_ref().and_then(|c| c.working_dir.clone()).unwrap_or_default(),
                     )
             }),
+            wsl_distro: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(rust_i18n::t!("NewConnectionWindow.wsl_distro_placeholder"))
+                    .default_value(
+                        conn.as_ref()
+                            .and_then(|c| c.wsl_distro.clone())
+                            .unwrap_or_default(),
+                    )
+            }),
+            wsl_user: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(rust_i18n::t!("NewConnectionWindow.wsl_user_placeholder"))
+                    .default_value(
+                        conn.as_ref()
+                            .and_then(|c| c.wsl_user.clone())
+                            .unwrap_or_default(),
+                    )
+            }),
             serial_port: cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder("/dev/ttyUSB0")
@@ -278,6 +298,8 @@ impl NewConnectionWindow {
                     sort_order: self.sort_order,
                     shell_path: None,
                     working_dir: None,
+                    wsl_distro: None,
+                    wsl_user: None,
                     serial_port: None,
                     baud_rate: None,
                     data_bits: None,
@@ -309,6 +331,46 @@ impl NewConnectionWindow {
                     sort_order: self.sort_order,
                     shell_path: if shell_path.is_empty() { None } else { Some(shell_path) },
                     working_dir: if working_dir.is_empty() { None } else { Some(working_dir) },
+                    wsl_distro: None,
+                    wsl_user: None,
+                    serial_port: None,
+                    baud_rate: None,
+                    data_bits: None,
+                    parity: None,
+                    stop_bits: None,
+                    flow_control: None,
+                    description: None,
+                    auth_method: "password".to_string(),
+                    private_key_path: None,
+                    private_key_passphrase: None,
+                    encrypted_password: String::new(),
+                    encrypted_key_passphrase: None,
+                    private_key_id: None,
+                    password_id: None,
+                }
+            }
+            ConnectionType::Wsl => {
+                let distro = self.wsl_distro.read(cx).value().trim().to_string();
+                let user = self.wsl_user.read(cx).value().trim().to_string();
+                let working_dir = self.working_dir.read(cx).value().trim().to_string();
+                SavedConnection {
+                    name,
+                    host: String::new(),
+                    port: 0,
+                    user: String::new(),
+                    password: String::new(),
+                    group_id,
+                    conn_type: self.conn_type.clone(),
+                    icon,
+                    sort_order: self.sort_order,
+                    shell_path: None,
+                    working_dir: if working_dir.is_empty() {
+                        None
+                    } else {
+                        Some(working_dir)
+                    },
+                    wsl_distro: if distro.is_empty() { None } else { Some(distro) },
+                    wsl_user: if user.is_empty() { None } else { Some(user) },
                     serial_port: None,
                     baud_rate: None,
                     data_bits: None,
@@ -342,6 +404,8 @@ impl NewConnectionWindow {
                     sort_order: self.sort_order,
                     shell_path: None,
                     working_dir: None,
+                    wsl_distro: None,
+                    wsl_user: None,
                     serial_port: None,
                     baud_rate: None,
                     data_bits: None,
@@ -375,6 +439,8 @@ impl NewConnectionWindow {
                     sort_order: self.sort_order,
                     shell_path: None,
                     working_dir: None,
+                    wsl_distro: None,
+                    wsl_user: None,
                     serial_port: Some(serial_port),
                     baud_rate: Some(
                         self.baud_rate.read(cx).value().trim().parse().unwrap_or(115_200),
@@ -724,6 +790,63 @@ impl NewConnectionWindow {
             )
     }
 
+    fn wsl_distro_field(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let target = self.wsl_distro.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .child(self.field_label(rust_i18n::t!("NewConnectionWindow.wsl_distro_label"), cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .items_center()
+                    .child(div().flex_1().child(Input::new(&self.wsl_distro)))
+                    .child(
+                        DropdownButton::new("wsl-distro-picker")
+                            .small()
+                            .button(
+                                Button::new("wsl-distro-picker-btn")
+                                    .label(rust_i18n::t!("NewConnectionWindow.select_button")),
+                            )
+                            .dropdown_menu(move |menu, _window, _cx| {
+                                let distros = crate::terminal::wsl::list_distros();
+                                if distros.is_empty() {
+                                    return menu.label(rust_i18n::t!(
+                                        "NewConnectionWindow.no_wsl_distros_detected"
+                                    ));
+                                }
+                                let mut menu = menu;
+                                let default_target = target.clone();
+                                menu = menu.item(
+                                    PopupMenuItem::new(rust_i18n::t!(
+                                        "NewConnectionWindow.use_default_distro"
+                                    ))
+                                    .on_click(move |_ev, window, cx| {
+                                        default_target.update(cx, |s, cx| {
+                                            s.set_value(String::new(), window, cx);
+                                        });
+                                    }),
+                                );
+                                for distro in distros {
+                                    let target = target.clone();
+                                    menu = menu.item(PopupMenuItem::new(distro.clone()).on_click(
+                                        move |_ev, window, cx| {
+                                            let distro = distro.clone();
+                                            target.update(cx, |s, cx| {
+                                                s.set_value(distro, window, cx);
+                                            });
+                                        },
+                                    ));
+                                }
+                                menu
+                            }),
+                    ),
+            )
+    }
+
     fn render_ssh_auth_fields(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_key = self.auth_method == "key";
         div()
@@ -931,6 +1054,18 @@ impl Render for NewConnectionWindow {
                             cx.notify();
                         })),
                     )
+                    .child(
+                        Self::pill(
+                            "type-wsl",
+                            rust_i18n::t!("NewConnectionWindow.type_wsl"),
+                            conn_type == ConnectionType::Wsl,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
+                            this.conn_type = ConnectionType::Wsl;
+                            cx.notify();
+                        })),
+                    )
                     .child(Self::pill("type-telnet", "Telnet", conn_type == ConnectionType::Telnet, cx)
                         .on_click(cx.listener(|this, _ev: &ClickEvent, _w, cx| {
                             this.conn_type = ConnectionType::Telnet;
@@ -1020,6 +1155,21 @@ impl NewConnectionWindow {
                     self.field(
                         rust_i18n::t!("NewConnectionWindow.shell_path_label"),
                         &self.shell_path.clone(),
+                        cx,
+                    )
+                    .into_any_element(),
+                    self.field(
+                        rust_i18n::t!("NewConnectionWindow.working_dir_label"),
+                        &self.working_dir.clone(),
+                        cx,
+                    )
+                    .into_any_element(),
+                ],
+                ConnectionType::Wsl => vec![
+                    self.wsl_distro_field(cx).into_any_element(),
+                    self.field(
+                        rust_i18n::t!("NewConnectionWindow.wsl_user_label"),
+                        &self.wsl_user.clone(),
                         cx,
                     )
                     .into_any_element(),

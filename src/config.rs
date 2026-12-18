@@ -17,13 +17,15 @@ use crate::panels::icons::AppIcon;
 use crate::terminal::serial::SerialConfig;
 use crate::terminal::ssh::{SshAuth, SshConfig};
 use crate::terminal::telnet::TelnetConfig;
+use crate::terminal::wsl::WslConfig;
 
-/// Connection type: SSH, local terminal, Telnet, or serial port.
+/// Connection type: SSH, local terminal, WSL, Telnet, or serial port.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ConnectionType {
     Ssh,
     Local,
+    Wsl,
     Telnet,
     Serial,
 }
@@ -71,9 +73,15 @@ pub struct SavedConnection {
     /// Shell path for local terminal connections.
     #[serde(default)]
     pub shell_path: Option<String>,
-    /// Working directory for local terminal connections.
+    /// Working directory for local terminal / WSL connections.
     #[serde(default)]
     pub working_dir: Option<String>,
+    /// WSL distribution name. `None` uses the default distribution.
+    #[serde(default)]
+    pub wsl_distro: Option<String>,
+    /// WSL username. `None` uses the distribution's default user.
+    #[serde(default)]
+    pub wsl_user: Option<String>,
     /// Device path, e.g. "/dev/ttyUSB0" or "COM3". Serial only.
     #[serde(default)]
     pub serial_port: Option<String>,
@@ -210,6 +218,15 @@ impl SavedConnection {
         }
     }
 
+    /// WSL connection parameters.
+    pub fn to_wsl_config(&self) -> WslConfig {
+        WslConfig {
+            distro: self.wsl_distro.clone(),
+            user: self.wsl_user.clone(),
+            working_dir: self.working_dir.clone(),
+        }
+    }
+
     /// Serial port parameters, applying the documented defaults (115200 8N1,
     /// no flow control) for any field that was never set.
     pub fn to_serial_config(&self) -> SerialConfig {
@@ -238,6 +255,7 @@ impl SavedConnection {
                         "local".to_string()
                     }
                 }
+                ConnectionType::Wsl => self.to_wsl_config().display_name(),
                 ConnectionType::Telnet => format!("{}:{}", self.host, self.port),
                 ConnectionType::Serial => {
                     if let Some(ref port) = self.serial_port {
@@ -263,6 +281,15 @@ impl SavedConnection {
                     shell.clone()
                 } else {
                     "local terminal".to_string()
+                }
+            }
+            ConnectionType::Wsl => {
+                let wsl = self.to_wsl_config();
+                match (&wsl.user, &wsl.working_dir) {
+                    (Some(user), Some(dir)) => format!("{user} @ {dir}"),
+                    (Some(user), None) => format!("{user} @ {}", wsl.display_name()),
+                    (None, Some(dir)) => dir.clone(),
+                    (None, None) => format!("WSL · {}", wsl.display_name()),
                 }
             }
             ConnectionType::Telnet => format!("{}:{}", self.host, self.port),
@@ -292,6 +319,7 @@ impl SavedConnection {
         match self.conn_type {
             ConnectionType::Ssh => AppIcon::Terminal,
             ConnectionType::Local => AppIcon::LocalTerminal,
+            ConnectionType::Wsl => AppIcon::LocalTerminal,
             ConnectionType::Telnet => AppIcon::Telnet,
             ConnectionType::Serial => AppIcon::SerialPort,
         }
@@ -312,6 +340,18 @@ impl SavedConnection {
                 }
                 if let Some(ref wd) = self.working_dir {
                     lines.push(("Working Dir".to_string(), wd.clone()));
+                }
+            }
+            ConnectionType::Wsl => {
+                let wsl = self.to_wsl_config();
+                if let Some(ref distro) = wsl.distro {
+                    lines.push(("Distro".to_string(), distro.clone()));
+                }
+                if let Some(ref user) = wsl.user {
+                    lines.push(("User".to_string(), user.clone()));
+                }
+                if let Some(ref dir) = wsl.working_dir {
+                    lines.push(("Working Dir".to_string(), dir.clone()));
                 }
             }
             ConnectionType::Telnet => {
@@ -461,6 +501,8 @@ mod tests {
             icon: None,
             shell_path: None,
             working_dir: None,
+            wsl_distro: None,
+            wsl_user: None,
             serial_port: None,
             baud_rate: None,
             data_bits: None,

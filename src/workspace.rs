@@ -480,6 +480,9 @@ impl Workspace {
                 SessionsEvent::OpenLocal(shell, cwd, name) => {
                     this.open_local_with(shell.clone(), cwd.clone(), name.clone(), window, cx)
                 }
+                SessionsEvent::OpenWsl(config) => {
+                    this.open_wsl(config.clone(), window, cx)
+                }
                 SessionsEvent::OpenTelnet(config) => {
                     this.open_telnet(config.clone(), window, cx)
                 }
@@ -592,6 +595,39 @@ impl Workspace {
                 )
             })
         };
+        Self::seed_font_from_settings(&terminal, cx);
+        let handle = terminal.read(cx).focus_handle(cx);
+        let term_weak = terminal.downgrade();
+        self.terminal_views.push(term_weak.clone());
+        let sub = cx.on_focus(&handle, window, move |this, window, cx| {
+            this.set_active_title_from(&term_weak, cx);
+            this.show_sftp_placeholder(window, cx);
+            this.show_monitor_placeholder(window, cx);
+            if let Some(t) = term_weak.upgrade() {
+                let key = t.read(cx).history_key().to_string();
+                let label = t.read(cx).title().to_string();
+                this.show_history(key, label, window, cx);
+            }
+        });
+        self._subscriptions.push(sub);
+        // tab_number (0) is a throwaway placeholder — register_tab_panel's
+        // renumber_tabs call below corrects it before anything renders.
+        let workspace_handle = cx.entity().downgrade();
+        let panel = cx.new(|_cx| TerminalPanel::new(terminal, 0, workspace_handle));
+        self.register_tab_panel(panel, cx);
+        self.set_active_tab(self.tab_panels.len() - 1, window, cx);
+        self.show_sftp_placeholder(window, cx);
+        self.show_monitor_placeholder(window, cx);
+    }
+
+    /// Open a WSL terminal as a new central tab.
+    pub fn open_wsl(
+        &mut self,
+        config: crate::terminal::wsl::WslConfig,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let terminal = cx.new(|cx| TerminalView::new_wsl(window, cx, config));
         Self::seed_font_from_settings(&terminal, cx);
         let handle = terminal.read(cx).focus_handle(cx);
         let term_weak = terminal.downgrade();

@@ -271,6 +271,8 @@ mod tests {
             icon: None,
             shell_path: None,
             working_dir: None,
+            wsl_distro: None,
+            wsl_user: None,
             serial_port: None,
             baud_rate: None,
             data_bits: None,

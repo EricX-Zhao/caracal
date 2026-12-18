@@ -27,6 +27,7 @@ use crate::terminal::selection;
 use crate::terminal::serial::{SerialBackend, SerialConfig};
 use crate::terminal::ssh::SshSession;
 use crate::terminal::telnet::{TelnetBackend, TelnetConfig};
+use crate::terminal::wsl::WslConfig;
 
 const DEFAULT_COLS: usize = 80;
 const DEFAULT_ROWS: usize = 24;
@@ -345,6 +346,30 @@ impl TerminalView {
                     LocalPty::spawn_with(cols, rows, bytes_tx, &shell, working_dir)
                         .expect("failed to spawn local pty"),
                 )
+            },
+        )
+    }
+
+    /// A terminal backed by WSL (`wsl.exe` running inside the local PTY
+    /// backend). Spawn failures (WSL not installed, unknown distro, …) are
+    /// written into the terminal instead of panicking.
+    pub fn new_wsl(window: &mut Window, cx: &mut Context<Self>, config: WslConfig) -> Self {
+        let title = config.display_name();
+        let history_key = config.history_key();
+        Self::with_backend(
+            window,
+            cx,
+            false,
+            String::new(),
+            title,
+            history_key,
+            move |cols, rows, bytes_tx| match config.spawn(cols, rows, bytes_tx.clone()) {
+                Ok(backend) => Arc::new(backend),
+                Err(e) => {
+                    let _ = bytes_tx
+                        .send(format!("\r\n\x1b[1;31mWSL launch failed:\x1b[0m {e}\r\n").into_bytes());
+                    Arc::new(DeadBackend)
+                }
             },
         )
     }

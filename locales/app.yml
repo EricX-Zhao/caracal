@@ -593,6 +593,27 @@ NewConnectionWindow:
   type_local:
     zh-CN: "本地终端"
     en: "Local Terminal"
+  type_wsl:
+    zh-CN: "WSL"
+    en: "WSL"
+  wsl_distro_label:
+    zh-CN: "发行版"
+    en: "Distribution"
+  wsl_distro_placeholder:
+    zh-CN: "发行版(留空使用默认)"
+    en: "Distribution (empty = default)"
+  wsl_user_label:
+    zh-CN: "用户名"
+    en: "Username"
+  wsl_user_placeholder:
+    zh-CN: "用户名(留空使用默认)"
+    en: "Username (empty = default)"
+  no_wsl_distros_detected:
+    zh-CN: "未检测到 WSL 发行版"
+    en: "No WSL distributions detected"
+  use_default_distro:
+    zh-CN: "使用默认发行版"
+    en: "Use default distribution"
   type_serial:
     zh-CN: "串口"
     en: "Serial"

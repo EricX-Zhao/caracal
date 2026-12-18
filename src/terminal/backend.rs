@@ -66,6 +66,36 @@ impl LocalPty {
         shell: &str,
         working_dir: Option<&str>,
     ) -> Result<Self> {
+        let fallback_home = if working_dir.is_none() {
+            std::env::var("HOME").ok()
+        } else {
+            None
+        };
+        let cwd = working_dir.or(fallback_home.as_deref());
+        Self::spawn_inner(cols, rows, bytes_tx, shell, &[], cwd)
+    }
+
+    /// Spawn an arbitrary program with arguments in a fresh PTY (used by the
+    /// WSL backend to launch `wsl.exe`). Bytes read from the PTY are pushed
+    /// into `bytes_tx`.
+    pub fn spawn_command(
+        cols: u16,
+        rows: u16,
+        bytes_tx: flume::Sender<Vec<u8>>,
+        program: &str,
+        args: &[String],
+    ) -> Result<Self> {
+        Self::spawn_inner(cols, rows, bytes_tx, program, args, None)
+    }
+
+    fn spawn_inner(
+        cols: u16,
+        rows: u16,
+        bytes_tx: flume::Sender<Vec<u8>>,
+        program: &str,
+        args: &[String],
+        working_dir: Option<&str>,
+    ) -> Result<Self> {
         let pty_system = native_pty_system();
         let pair = pty_system.openpty(PtySize {
             rows,
@@ -74,12 +104,11 @@ impl LocalPty {
             pixel_height: 0,
         })?;
 
-        let mut cmd = CommandBuilder::new(shell);
+        let mut cmd = CommandBuilder::new(program);
+        cmd.args(args);
         cmd.env("TERM", "xterm-256color");
         if let Some(wd) = working_dir {
             cmd.cwd(wd);
-        } else if let Ok(home) = std::env::var("HOME") {
-            cmd.cwd(home);
         }
         let child = pair.slave.spawn_command(cmd)?;
         // Drop the slave so that when the child exits the master read hits EOF.

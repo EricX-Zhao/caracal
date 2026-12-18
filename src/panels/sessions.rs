@@ -167,6 +167,8 @@ pub enum SessionsEvent {
     /// Open a local terminal. The third `String` is the connection's display
     /// name, same convention as `Open`'s — used as the tab title.
     OpenLocal(String, String, String),
+    /// Open a WSL terminal.
+    OpenWsl(crate::terminal::wsl::WslConfig),
     /// Open a raw Telnet terminal.
     OpenTelnet(TelnetConfig),
     /// Open a serial-port terminal.
@@ -184,6 +186,7 @@ fn open_event(conn: &SavedConnection) -> SessionsEvent {
             conn.working_dir.clone().unwrap_or_default(),
             conn.display_name(),
         ),
+        ConnectionType::Wsl => SessionsEvent::OpenWsl(conn.to_wsl_config()),
         ConnectionType::Telnet => SessionsEvent::OpenTelnet(conn.to_telnet_config()),
         ConnectionType::Serial => SessionsEvent::OpenSerial(conn.to_serial_config()),
     }
