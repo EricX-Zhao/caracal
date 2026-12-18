@@ -1999,9 +1999,7 @@ impl SftpPanel {
                     }
                 }
                 TableEvent::RightClickedRow(Some(ix)) => {
-                    table_state.update(cx, |state, cx| {
-                        state.set_selected_row(*ix, cx);
-                    });
+                    select_row_for_context_menu(&table_state, *ix, cx);
                 }
                 // `TableState::refresh` (called on every directory load —
                 // `SftpPanel::refresh`/`toggle_hidden_files`) rebuilds its
@@ -2545,6 +2543,21 @@ fn human_speed(bytes_per_sec: f64) -> String {
     format!("{}/s", human_size(bytes_per_sec.max(0.0) as u64))
 }
 
+/// Select `row_ix` after a right-click while keeping `right_clicked_row`
+/// pointing at it. `set_selected_row` clears that marker, and `DataTable`
+/// builds the row context menu later (deferred) from `right_clicked_row` —
+/// clearing it makes the builder return an empty menu, so nothing opens.
+fn select_row_for_context_menu<D: TableDelegate>(
+    table_state: &Entity<TableState<D>>,
+    row_ix: usize,
+    cx: &mut App,
+) {
+    table_state.update(cx, |state, cx| {
+        state.set_selected_row(row_ix, cx);
+        state.set_right_clicked_row(Some(row_ix), cx);
+    });
+}
+
 fn human_perms(perms: u32) -> String {
     let p = perms & 0o777;
     let rwx = |bits: u32| -> String {
@@ -2744,5 +2757,79 @@ mod name_column_width_tests {
     fn one_absurdly_long_name_clamps_to_max_width_instead_of_dominating() {
         let entries = vec![entry(&"x".repeat(500), false)];
         assert_eq!(fit_name_column_width(&entries), px(NAME_COL_MAX_WIDTH));
+    }
+}
+
+#[cfg(test)]
+mod context_menu_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct OneRowDelegate;
+
+    impl TableDelegate for OneRowDelegate {
+        fn columns_count(&self, _: &App) -> usize {
+            1
+        }
+
+        fn rows_count(&self, _: &App) -> usize {
+            1
+        }
+
+        fn column(&self, _: usize, _: &App) -> Column {
+            Column::new("name", "Name")
+        }
+
+        fn render_td(
+            &mut self,
+            _: usize,
+            _: usize,
+            _: &mut Window,
+            _: &mut Context<TableState<Self>>,
+        ) -> impl IntoElement {
+            div()
+        }
+    }
+
+    struct BlankHost;
+
+    impl Render for BlankHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    #[test]
+    fn selecting_a_right_clicked_row_keeps_right_clicked_row_set() {
+        let app = gpui_kit::TestAppContext::single();
+        app.update(gpui_kit::init);
+        let slot: Rc<RefCell<Option<Entity<TableState<OneRowDelegate>>>>> =
+            Rc::new(RefCell::new(None));
+        let window = {
+            let slot = slot.clone();
+            app.update(|cx| {
+                cx.open_window(gpui_kit::WindowOptions::default(), move |window, cx| {
+                    let table = cx.new(|cx| TableState::new(OneRowDelegate, window, cx));
+                    *slot.borrow_mut() = Some(table);
+                    cx.new(|_| BlankHost)
+                })
+            })
+        };
+        let _window = app.foreground_executor().block_test(window).unwrap();
+        let table = slot.borrow().clone().expect("table state created");
+
+        app.update(|cx| select_row_for_context_menu(&table, 0, cx));
+
+        app.read(|cx| {
+            let state = table.read(cx);
+            assert_eq!(state.selected_row(), Some(0));
+            assert_eq!(
+                state.right_clicked_row(),
+                Some(0),
+                "DataTable builds its context menu from right_clicked_row after the \
+                 RightClickedRow event; clearing it opens no menu"
+            );
+        });
     }
 }
