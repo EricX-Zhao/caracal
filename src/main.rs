@@ -95,6 +95,7 @@ fn apply_startup_theme(theme_name: &str, cx: &mut App) {
         Some(theme) => Theme::global_mut(cx).apply_config(&theme),
         None => Theme::change(ThemeMode::Dark, None, cx),
     }
+    crate::ui::refresh_terminal_palette(cx);
 }
 
 /// Symbol font bundled into the binary and registered with the text system, so

@@ -457,6 +457,9 @@ impl SettingsWindow {
             Some(theme) => Theme::global_mut(cx).apply_config(&theme),
             None => Theme::change(ThemeMode::Dark, None, cx),
         }
+        // Keep the terminal palette (background/foreground/ANSI colors) in
+        // sync with the UI theme.
+        crate::ui::refresh_terminal_palette(cx);
         rust_i18n::set_locale(&self.draft.general.language);
         // `Theme::change`/`apply_config` only refresh the window they're
         // given (none, here), so force every open window to repaint or

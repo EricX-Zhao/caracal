@@ -14,7 +14,7 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::Config;
 use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
 
-use gpui_kit::{Hsla, Rgba};
+use gpui_kit::{App, Global, Hsla, Rgba};
 
 /// Shared handle to the terminal model. Cloned across the GPUI thread, the PTY
 /// feeder thread, and the term listener.
@@ -146,42 +146,6 @@ fn indexed_default(i: u8) -> Rgb {
     }
 }
 
-/// Default RGB for a named color.
-fn named_default(name: NamedColor) -> Rgb {
-    use NamedColor::*;
-    match name {
-        Black => indexed_default(0),
-        Red => indexed_default(1),
-        Green => indexed_default(2),
-        Yellow => indexed_default(3),
-        Blue => indexed_default(4),
-        Magenta => indexed_default(5),
-        Cyan => indexed_default(6),
-        White => indexed_default(7),
-        BrightBlack => indexed_default(8),
-        BrightRed => indexed_default(9),
-        BrightGreen => indexed_default(10),
-        BrightYellow => indexed_default(11),
-        BrightBlue => indexed_default(12),
-        BrightMagenta => indexed_default(13),
-        BrightCyan => indexed_default(14),
-        BrightWhite => indexed_default(15),
-        Foreground | BrightForeground => DEFAULT_FG,
-        Background => DEFAULT_BG,
-        Cursor => DEFAULT_FG,
-        // Dim variants: fall back to their normal counterparts.
-        DimBlack => indexed_default(0),
-        DimRed => indexed_default(1),
-        DimGreen => indexed_default(2),
-        DimYellow => indexed_default(3),
-        DimBlue => indexed_default(4),
-        DimMagenta => indexed_default(5),
-        DimCyan => indexed_default(6),
-        DimWhite => indexed_default(7),
-        DimForeground => DEFAULT_FG,
-    }
-}
-
 fn rgb_to_hsla(c: Rgb) -> Hsla {
     Rgba {
         r: c.r as f32 / 255.0,
@@ -192,30 +156,98 @@ fn rgb_to_hsla(c: Rgb) -> Hsla {
     .into()
 }
 
+/// Terminal color palette. Normally follows the active UI light/dark theme
+/// (installed as a GPUI global by the app layer via [`TerminalPalette`]);
+/// `Default` is the dark xterm palette used before a theme is installed and
+/// in tests.
+#[derive(Clone, Copy, Debug)]
+pub struct TerminalPalette {
+    pub foreground: Hsla,
+    pub background: Hsla,
+    pub cursor: Hsla,
+    pub selection: Hsla,
+    /// ANSI 0..15 (normal 0..7, bright 8..15).
+    pub ansi: [Hsla; 16],
+}
+
+impl Global for TerminalPalette {}
+
+impl Default for TerminalPalette {
+    fn default() -> Self {
+        let ansi = std::array::from_fn(|i| {
+            let (r, g, b) = BASE16[i];
+            rgb_to_hsla(rgb(r, g, b))
+        });
+        Self {
+            foreground: rgb_to_hsla(DEFAULT_FG),
+            background: rgb_to_hsla(DEFAULT_BG),
+            cursor: rgb_to_hsla(DEFAULT_FG),
+            selection: rgb_to_hsla(Rgb {
+                r: 0x3a,
+                g: 0x55,
+                b: 0x7a,
+            }),
+            ansi,
+        }
+    }
+}
+
+impl TerminalPalette {
+    fn named(&self, name: NamedColor) -> Hsla {
+        use NamedColor::*;
+        match name {
+            Black | DimBlack => self.ansi[0],
+            Red | DimRed => self.ansi[1],
+            Green | DimGreen => self.ansi[2],
+            Yellow | DimYellow => self.ansi[3],
+            Blue | DimBlue => self.ansi[4],
+            Magenta | DimMagenta => self.ansi[5],
+            Cyan | DimCyan => self.ansi[6],
+            White | DimWhite => self.ansi[7],
+            BrightBlack => self.ansi[8],
+            BrightRed => self.ansi[9],
+            BrightGreen => self.ansi[10],
+            BrightYellow => self.ansi[11],
+            BrightBlue => self.ansi[12],
+            BrightMagenta => self.ansi[13],
+            BrightCyan => self.ansi[14],
+            BrightWhite => self.ansi[15],
+            Foreground | BrightForeground | DimForeground => self.foreground,
+            Background => self.background,
+            Cursor => self.cursor,
+        }
+    }
+}
+
+/// Current terminal palette, stored as an app global by the UI layer.
+pub fn active_palette(cx: &App) -> TerminalPalette {
+    cx.try_global::<TerminalPalette>()
+        .copied()
+        .unwrap_or_default()
+}
+
 /// Resolve an alacritty cell `Color` to a paintable gpui `Hsla`, consulting the
-/// terminal's live color table (OSC overrides) before the static defaults.
-pub fn resolve_color(color: Color, colors: &alacritty_terminal::term::color::Colors) -> Hsla {
-    let rgb = match color {
-        Color::Spec(rgb) => rgb,
-        Color::Indexed(i) => colors[i as usize].unwrap_or_else(|| indexed_default(i)),
-        Color::Named(name) => colors[name].unwrap_or_else(|| named_default(name)),
-    };
-    rgb_to_hsla(rgb)
-}
-
-pub fn default_bg_hsla() -> Hsla {
-    rgb_to_hsla(DEFAULT_BG)
-}
-
-/// Background highlight for selected cells. A muted blue-grey that reads against
-/// both the default background and typical ANSI colors; the cell's own
-/// foreground stays on top for legibility.
-pub fn selection_bg_hsla() -> Hsla {
-    rgb_to_hsla(Rgb {
-        r: 0x3a,
-        g: 0x55,
-        b: 0x7a,
-    })
+/// terminal's live color table (OSC overrides) before the active palette.
+pub fn resolve_color(
+    color: Color,
+    colors: &alacritty_terminal::term::color::Colors,
+    palette: &TerminalPalette,
+) -> Hsla {
+    match color {
+        Color::Spec(rgb) => rgb_to_hsla(rgb),
+        Color::Indexed(i) => colors[i as usize]
+            .map(rgb_to_hsla)
+            .unwrap_or_else(|| {
+                palette
+                    .ansi
+                    .get(i as usize)
+                    .copied()
+                    .unwrap_or_else(|| rgb_to_hsla(indexed_default(i)))
+            }),
+        Color::Named(name) => colors[name]
+            .map(rgb_to_hsla)
+            .unwrap_or_else(|| palette.named(name)),
+    }
 }
 
 #[cfg(test)]

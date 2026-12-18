@@ -180,6 +180,46 @@ impl UiTokensExt for App {
     }
 }
 
+impl crate::terminal::model::TerminalPalette {
+    /// Derive the terminal palette from the active gpui-component theme so
+    /// the terminal background/foreground/ANSI colors follow Light/Dark.
+    pub fn from_theme(theme: &gpui_kit::component::Theme) -> Self {
+        let c = &theme.colors;
+        let ansi = [
+            c.background.blend(c.foreground.opacity(0.12)),
+            c.red,
+            c.green,
+            c.yellow,
+            c.blue,
+            c.magenta,
+            c.cyan,
+            c.foreground,
+            c.muted_foreground,
+            c.red_light,
+            c.green_light,
+            c.yellow_light,
+            c.blue_light,
+            c.magenta_light,
+            c.cyan_light,
+            c.foreground,
+        ];
+        Self {
+            foreground: c.foreground,
+            background: c.background,
+            cursor: c.caret,
+            selection: c.selection,
+            ansi,
+        }
+    }
+}
+
+/// Re-derive the terminal palette from the active theme and store it as a
+/// GPUI global. Call after any theme change, then repaint windows.
+pub fn refresh_terminal_palette(cx: &mut App) {
+    let palette = crate::terminal::model::TerminalPalette::from_theme(cx.theme());
+    cx.set_global(palette);
+}
+
 /// Tabular figures for counters, cursor positions, sizes, and transfer rates so
 /// changing digits don't shift the layout.
 pub fn tabular_nums() -> FontFeatures {

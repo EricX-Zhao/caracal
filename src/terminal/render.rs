@@ -24,7 +24,7 @@ use gpui_kit::{
 use crate::terminal::backend::PtyBackend;
 use crate::terminal::batching::{batch_bg_rects, batch_text_runs};
 use crate::terminal::grid_snapshot::snapshot_content;
-use crate::terminal::model::{SharedTerm, TermDimensions, default_bg_hsla};
+use crate::terminal::model::{SharedTerm, TermDimensions, active_palette};
 use crate::terminal::view::TerminalView;
 
 /// Metrics passed from prepaint to paint. Also used by `TerminalView::render`
@@ -254,9 +254,10 @@ fn paint_grid(
     let cw = metrics.width;
     let ch = metrics.height;
     let focused = focus.is_focused(window);
+    let palette = active_palette(cx);
 
     // Whole-area default background.
-    window.paint_quad(fill(bounds, default_bg_hsla()));
+    window.paint_quad(fill(bounds, palette.background));
 
     let marked_text = view.read(cx).ime_marked_text().map(str::to_owned);
     let composing = marked_text.as_ref().is_some_and(|s| !s.is_empty());
@@ -266,7 +267,7 @@ fn paint_grid(
     // slow frame (see grid_snapshot::snapshot_content's doc comment).
     // Hide the baked-in cursor while IME is composing; the pre-edit overlay
     // sits on that cell instead (Zed `TerminalElement` does the same).
-    let snapshot = snapshot_content(term, focused && !composing);
+    let snapshot = snapshot_content(term, focused && !composing, &palette);
 
     // Background rects: one paint_quad per merged run instead of per cell.
     for row in 0..snapshot.rows {
@@ -314,7 +315,20 @@ fn paint_grid(
             None
         }
         .unwrap_or_else(|| hsla(0.0, 0.0, 1.0, 1.0));
-        paint_ime_preedit(window, cx, text, font, font_size, origin, cw, ch, row, col, color);
+        paint_ime_preedit(
+            window,
+            cx,
+            text,
+            font,
+            font_size,
+            origin,
+            cw,
+            ch,
+            row,
+            col,
+            color,
+            palette.background,
+        );
     }
 }
 
@@ -345,6 +359,7 @@ fn paint_ime_preedit(
     row: usize,
     col: usize,
     color: Hsla,
+    background: Hsla,
 ) {
     let ts = window.text_system().clone();
     let ime_origin = point(origin.x + cw * col as f32, origin.y + ch * row as f32);
@@ -362,7 +377,7 @@ fn paint_ime_preedit(
             origin: ime_origin,
             size: size(shaped.width, ch),
         },
-        default_bg_hsla(),
+        background,
     ));
     let _ = shaped.paint(ime_origin, ch, TextAlign::Left, None, window, cx);
 }

@@ -84,8 +84,7 @@ fn window_control_button(button: WindowButton, is_maximized: bool, cx: &App) -> 
         WindowButton::Close => WindowControlArea::Close,
     };
     let t = cx.ui();
-
-    div()
+    let button_el = div()
         .id(button.id())
         .debug_selector(|| format!("header-{}", button.id()))
         .occlude()
@@ -105,19 +104,29 @@ fn window_control_button(button: WindowButton, is_maximized: bool, cx: &App) -> 
         })
         .focusable()
         .focus_visible(move |style| style.shadow(inset_focus_ring(t.colors.ring)))
-        .child(icon(icon_name))
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-        })
-        .on_click(move |_ev, window, cx| {
-            cx.stop_propagation();
-            match button {
-                WindowButton::Minimize => window.minimize_window(),
-                WindowButton::Maximize => window.zoom_window(),
-                WindowButton::Close => window.remove_window(),
-            }
-        })
+        .child(icon(icon_name));
+
+    if cfg!(target_os = "windows") {
+        // Windows owns caption-button clicks through the WindowControlArea
+        // hit test above. That path toggles maximize/restore natively and
+        // keeps the Snap Layouts hover behavior intact; a GPUI on_click
+        // calling zoom_window() would always SW_MAXIMIZE instead.
+        button_el
+    } else {
+        button_el
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_click(move |_ev, window, cx| {
+                cx.stop_propagation();
+                match button {
+                    WindowButton::Minimize => window.minimize_window(),
+                    WindowButton::Maximize => window.zoom_window(),
+                    WindowButton::Close => window.remove_window(),
+                }
+            })
+    }
 }
 
 /// Renders one side (`layout.left` or `layout.right`) of the button layout —
@@ -185,7 +194,10 @@ mod tests {
 
     /// Press, drift one pixel, release — the way a hand actually clicks.
     /// With the window move started on mouse-down, the compositor grabbed the
-    /// pointer and the button never received its click.
+    /// pointer and the button never received its click. On Windows the
+    /// platform owns caption-button clicks, so this GPUI click path only
+    /// applies elsewhere.
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn close_button_click_with_drift_closes_the_window() {
         let mut app = gpui_kit::TestAppContext::single();
@@ -263,16 +275,24 @@ pub fn render_header(
 
     let on_drag_down = window.listener_for(
         &drag_state,
-        |state, ev: &MouseDownEvent, window, _cx| {
+        |state, ev: &MouseDownEvent, window, cx| {
             if ev.click_count == 2 {
                 state.should_move = false;
                 if cfg!(target_os = "macos") {
                     window.titlebar_double_click();
-                } else {
+                } else if !cfg!(target_os = "windows") {
+                    // Windows' native HTCAPTION handling already toggles
+                    // maximize/restore on a caption double-click.
                     window.zoom_window();
                 }
             } else {
                 state.should_move = !window.default_prevented();
+            }
+            if cfg!(target_os = "windows") {
+                // Windows' caption move loop swallows the mouse-up, so a
+                // text selection started on press would otherwise trail the
+                // pointer after the move ends.
+                gpui_kit::component::GlobalState::suppress_text_selection(cx);
             }
         },
     );
@@ -335,6 +355,12 @@ pub fn render_header(
                 .flex()
                 .items_center()
                 .justify_center()
+                .when(cfg!(target_os = "windows"), |d| {
+                    // Windows custom titlebar dragging is caption hit-testing:
+                    // `start_window_move` is a no-op there. Control buttons
+                    // are `.occlude()`d so they win over this full-size hitbox.
+                    d.window_control_area(WindowControlArea::Drag)
+                })
                 .on_mouse_down(MouseButton::Left, on_drag_down)
                 .on_mouse_move(on_drag_move)
                 .on_mouse_up(MouseButton::Left, on_drag_up)
@@ -385,6 +411,7 @@ pub fn render_header(
                         .child(
                             div()
                                 .id("header-brand")
+                                .occlude()
                                 .flex_shrink_0()
                                 .text_color(t.colors.primary)
                                 .child(icon(AppIcon::Terminal))

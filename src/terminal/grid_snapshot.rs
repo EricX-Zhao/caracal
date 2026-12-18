@@ -14,7 +14,7 @@ use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
 
 use gpui_kit::Hsla;
 
-use crate::terminal::model::{SharedTerm, resolve_color, selection_bg_hsla};
+use crate::terminal::model::{SharedTerm, TerminalPalette, resolve_color};
 
 /// One grid cell's paint-relevant data, fully resolved (colors, selection,
 /// cursor swap already applied) so painting never needs to touch the `Term`.
@@ -73,7 +73,11 @@ impl GridSnapshot {
 /// and drop the lock before returning. `focused` gates cursor visibility
 /// exactly like the old `paint_grid` did (a block cursor never swaps colors
 /// when the terminal isn't focused).
-pub fn snapshot_content(term: &SharedTerm, focused: bool) -> GridSnapshot {
+pub fn snapshot_content(
+    term: &SharedTerm,
+    focused: bool,
+    palette: &TerminalPalette,
+) -> GridSnapshot {
     use alacritty_terminal::grid::Dimensions;
 
     let term = term.lock();
@@ -111,8 +115,8 @@ pub fn snapshot_content(term: &SharedTerm, focused: bool) -> GridSnapshot {
             && col == cur_col
             && content.cursor.shape == CursorShape::Block;
 
-        let mut fg = resolve_color(cell.fg, colors);
-        let mut bg = resolve_color(cell.bg, colors);
+        let mut fg = resolve_color(cell.fg, colors, palette);
+        let mut bg = resolve_color(cell.bg, colors, palette);
         let swap = flags.contains(Flags::INVERSE) ^ is_cursor_block;
         if swap {
             std::mem::swap(&mut fg, &mut bg);
@@ -121,7 +125,7 @@ pub fn snapshot_content(term: &SharedTerm, focused: bool) -> GridSnapshot {
         let selected = selection.as_ref().is_some_and(|range| range.contains(cell.point));
         let is_default_bg = !swap && matches!(cell.bg, Color::Named(NamedColor::Background));
         let (paint_bg, bg) = if selected {
-            (true, selection_bg_hsla())
+            (true, palette.selection)
         } else {
             (!is_default_bg, bg)
         };
@@ -177,7 +181,7 @@ mod tests {
     #[test]
     fn plain_text_lands_at_correct_cells() {
         let term = term_with(b"hi", 10, 3);
-        let snap = snapshot_content(&term, true);
+        let snap = snapshot_content(&term, true, &TerminalPalette::default());
         assert_eq!(snap.cols, 10);
         assert_eq!(snap.rows, 3);
         assert_eq!(snap.row(0)[0].c, 'h');
@@ -198,7 +202,7 @@ mod tests {
         // renders a block cursor's solid fill. A default-background cell
         // under the cursor must still get paint_bg == true.
         let term = term_with(b"hi", 10, 3);
-        let snap = snapshot_content(&term, true);
+        let snap = snapshot_content(&term, true, &TerminalPalette::default());
         assert!(snap.row(0)[2].paint_bg, "block cursor must paint its own background");
     }
 
@@ -206,7 +210,7 @@ mod tests {
     fn sgr_background_marks_paint_bg() {
         // SGR 41 = red background, one 'X', SGR 0 resets.
         let term = term_with(b"\x1b[41mX\x1b[0mY", 10, 3);
-        let snap = snapshot_content(&term, true);
+        let snap = snapshot_content(&term, true, &TerminalPalette::default());
         assert!(snap.row(0)[0].paint_bg, "colored cell must be marked for bg paint");
         assert!(!snap.row(0)[1].paint_bg, "default-bg cell must not be marked");
     }
@@ -214,8 +218,8 @@ mod tests {
     #[test]
     fn cursor_present_only_when_focused() {
         let term = term_with(b"x", 10, 3);
-        let focused = snapshot_content(&term, true);
-        let unfocused = snapshot_content(&term, false);
+        let focused = snapshot_content(&term, true, &TerminalPalette::default());
+        let unfocused = snapshot_content(&term, false, &TerminalPalette::default());
         assert!(focused.cursor.is_some());
         assert!(unfocused.cursor.is_none());
     }

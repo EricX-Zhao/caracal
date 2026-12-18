@@ -2064,17 +2064,14 @@ impl SftpPanel {
                 .on_click(cx.listener(|this, _, window, cx| this.begin_path_edit(window, cx)))
         };
 
-        div()
+        let actions = div()
             .flex()
             .flex_row()
             .items_center()
+            .justify_end()
             .gap(t.space.xs)
-            .px(t.space.sm)
-            .py(t.space.xs)
-            .border_b_1()
-            .border_color(t.colors.hairline)
-            .bg(t.colors.surface_1)
-            .child(path_widget)
+            .w_full()
+            .min_w(px(0.0))
             .child(edit_button)
             .child(
                 Button::new("sftp-copy-path")
@@ -2133,7 +2130,28 @@ impl SftpPanel {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.sync_cwd_from_terminal(window, cx)
                     })),
+            );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space.xs)
+            .px(t.space.sm)
+            .py(t.space.xs)
+            .border_b_1()
+            .border_color(t.colors.hairline)
+            .bg(t.colors.surface_1)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(t.space.xs)
+                    .w_full()
+                    .min_w(px(0.0))
+                    .child(path_widget),
             )
+            .child(actions)
     }
 
     fn render_file_list(&self, cx: &Context<Self>) -> impl IntoElement {
