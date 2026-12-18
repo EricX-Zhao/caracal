@@ -215,6 +215,7 @@ fn main() {
         let main_window_task = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(720.0), px(480.0))),
                 focus: true,
                 // Hides the native titlebar (macOS/Windows) so header.rs's
                 // own 40px row is the only title bar the user sees.

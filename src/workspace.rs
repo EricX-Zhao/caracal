@@ -1,14 +1,13 @@
-//! Top-level workspace: a nyaterm-style VSCode shell built on `gpui_component`.
+//! Top-level workspace: a nyaterm-style VSCode shell built on gpui-kit.
 //! An in-app Header sits on top; below it a row of
 //! `[left activity bar] [left side region] [center tabs] [right side region] [right activity bar]`
 //! sits above a slim status bar.
 //!
 //! Center terminal tabs are owned only by `tab_panels` and rendered by
-//! `panels::center_tabs`. The left/right side regions are
-//! single-panel containers whose content is chosen by the activity bars and
-//! whose widths are controlled by hand-rolled drag handles in `render_body`
-//! (not a `gpui_component` `h_resizable` group — see `left_width`'s doc
-//! comment for why).
+//! `panels::center_tabs`. The left/right side regions are single-panel
+//! containers whose content is chosen by the activity bars; their widths
+//! (and the quick-commands drawer height) are managed by gpui-kit
+//! `h_resizable` / `v_resizable` groups in `render_body`.
 //!
 //! One connection per host (CLAUDE.md §2): SSH sessions are cached by host key
 //! in `ssh_sessions`, so a host's shell tab and SFTP browser share a single
@@ -31,13 +30,14 @@ use std::sync::Arc;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::notification::NotificationType;
-use gpui_kit::component::{ActiveTheme, Root, WindowExt, v_flex};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::scroll::ScrollableMask;
+use gpui_kit::component::{ActiveTheme, InteractiveElementExt as _, Root, WindowExt, v_flex};
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, EntityId, Focusable, Font,
-    FontFallbacks, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Task, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, font,
-    prelude::FluentBuilder, px, size,
+    FontFallbacks, InteractiveElement, IntoElement, ParentElement, Pixels, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window,
+    WindowBounds, WindowHandle, WindowOptions, div, font, prelude::FluentBuilder, px, size,
 };
 
 use crate::config;
@@ -346,29 +346,19 @@ pub struct Workspace {
     /// (`right_active: Some(PanelId::Sessions)` below).
     right_last_panel: PanelId,
 
-    // --- horizontal body resize state ---------------------------------------
-    /// Width of the left side region. A plain field, not a `gpui_component`
-    /// `ResizableState` — that state type keeps stale `bounds`/`size` for
-    /// whichever body-split panel is currently hidden via `.visible(false)`
-    /// (see `render_body`'s doc comment), which corrupted the *other*
-    /// panels' resize math (wrong min-width clamp + flicker while dragging).
-    /// Hand-rolled the same way the quick-commands drawer's height already
-    /// is, via raw mouse events (`start_left_resize`/`on_left_drag_move`/
-    /// `stop_left_resize`, and the `_right_` equivalents below).
+    // --- horizontal body layout ---------------------------------------------
+    /// Initial width of the left side region. The live width is owned by the
+    /// `h_resizable` group in `render_body`; this is only the starting
+    /// preference (and the seed for a future persisted layout).
     left_width: Pixels,
-    /// `Some((mouse_x_at_drag_start, width_at_drag_start))` while the
-    /// left-region resize handle is being dragged; `None` otherwise.
-    left_drag: Option<(Pixels, Pixels)>,
-    /// Width of the right side region — mirrors `left_width` field-for-field.
+    /// Initial width of the right side region — mirrors `left_width`.
     right_width: Pixels,
-    right_drag: Option<(Pixels, Pixels)>,
-    /// Current height of the quick-commands drawer, dragged via the handle
-    /// at its top edge — the original hand-rolled-resize precedent that
-    /// `left_width`/`right_width` above now follow too.
+    /// Initial height of the quick-commands drawer. The live height is owned
+    /// by the center column's `v_resizable` group.
     quick_commands_height: Pixels,
-    /// `Some((mouse_y_at_drag_start, height_at_drag_start))` while the quick-
-    /// commands resize handle is being dragged; `None` otherwise.
-    quick_commands_drag: Option<(Pixels, Pixels)>,
+    /// Horizontal scroll state of the center tab strip, used to reveal the
+    /// active tab when it moves off-screen.
+    tab_strip_scroll: ScrollHandle,
 
     /// Focused terminal's title, shown centered in the header.
     active_title: SharedString,
@@ -546,11 +536,9 @@ impl Workspace {
             left_last_panel: PanelId::Sftp,
             right_last_panel: PanelId::Sessions,
             left_width: px(200.0),
-            left_drag: None,
             right_width: px(220.0),
-            right_drag: None,
             quick_commands_height: px(220.0),
-            quick_commands_drag: None,
+            tab_strip_scroll: ScrollHandle::new(),
             active_title: "Caracal".into(),
             _subscriptions: vec![saved_sub],
             own_window: window.window_handle(),
@@ -1422,6 +1410,7 @@ impl Workspace {
             return;
         }
         self.active_tab = Some(ix);
+        self.tab_strip_scroll.scroll_to_item(ix);
         let panel = self.tab_panels[ix].clone();
         panel.read(cx).focus_handle(cx).focus(window, cx);
         let term = panel.read(cx).terminal();
@@ -1632,108 +1621,6 @@ impl Workspace {
     ) {
         self.open_settings(window, cx);
     }
-
-    /// Mouse-down on the quick-commands drawer's resize handle: record where
-    /// the drag started (mouse Y + current height) so
-    /// `on_quick_commands_drag_move` can compute the new height from the
-    /// delta, rather than needing this element's own bounds.
-    fn start_quick_commands_resize(
-        &mut self,
-        ev: &MouseDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.quick_commands_drag = Some((ev.position.y, self.quick_commands_height));
-        cx.notify();
-    }
-
-    /// Dragging the handle up shrinks the gap between mouse and the drawer's
-    /// top edge, which should *grow* the drawer — hence `start_y - mouse_y`.
-    /// No-ops when not currently dragging (called unconditionally from the
-    /// outer `Render for Workspace`'s `on_mouse_move`).
-    fn on_quick_commands_drag_move(
-        &mut self,
-        ev: &MouseMoveEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some((start_y, start_height)) = self.quick_commands_drag else {
-            return;
-        };
-        let delta = start_y - ev.position.y;
-        let new_height = (start_height + delta).clamp(px(120.0), px(500.0));
-        if new_height != self.quick_commands_height {
-            self.quick_commands_height = new_height;
-            cx.notify();
-        }
-    }
-
-    fn stop_quick_commands_resize(
-        &mut self,
-        _ev: &MouseUpEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.quick_commands_drag.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    /// Mouse-down on the left region's resize handle: record where the drag
-    /// started (mouse X + current width) so `on_left_drag_move` can compute
-    /// the new width from the delta.
-    fn start_left_resize(&mut self, ev: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        self.left_drag = Some((ev.position.x, self.left_width));
-        cx.notify();
-    }
-
-    /// No-ops when not currently dragging (called unconditionally from the
-    /// outer `Render for Workspace`'s `on_mouse_move`, same pattern as
-    /// `on_quick_commands_drag_move`).
-    fn on_left_drag_move(&mut self, ev: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some((start_x, start_width)) = self.left_drag else {
-            return;
-        };
-        let delta = ev.position.x - start_x;
-        let new_width = (start_width + delta).clamp(px(180.0), px(560.0));
-        if new_width != self.left_width {
-            self.left_width = new_width;
-            cx.notify();
-        }
-    }
-
-    fn stop_left_resize(&mut self, _ev: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.left_drag.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    /// Mirror of `start_left_resize` for the right region.
-    fn start_right_resize(&mut self, ev: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        self.right_drag = Some((ev.position.x, self.right_width));
-        cx.notify();
-    }
-
-    /// Dragging this handle left (toward the center) should *grow* the
-    /// right region, hence `start_x - mouse_x` — the mirror image of
-    /// `on_left_drag_move`'s `mouse_x - start_x`.
-    fn on_right_drag_move(&mut self, ev: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some((start_x, start_width)) = self.right_drag else {
-            return;
-        };
-        let delta = start_x - ev.position.x;
-        let new_width = (start_width + delta).clamp(px(200.0), px(500.0));
-        if new_width != self.right_width {
-            self.right_width = new_width;
-            cx.notify();
-        }
-    }
-
-    fn stop_right_resize(&mut self, _ev: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.right_drag.take().is_some() {
-            cx.notify();
-        }
-    }
 }
 
 impl Workspace {
@@ -1805,14 +1692,9 @@ impl Workspace {
     }
 
     /// The body row between the two activity bars: left region | center tabs
-    /// | right region, with a hand-rolled drag handle between each side
-    /// region and the center (see `left_width`'s doc comment for why this
-    /// isn't a `gpui_component` `h_resizable` group).
-    ///
-    /// Side widths are absolute pixels that do **not** rescale when the
-    /// window itself resizes — VSCode-style: a sidebar keeps whatever width
-    /// the user last dragged it to, and the center region absorbs the
-    /// change via its own `flex_1`.
+    /// | right region. Side widths are managed by gpui-kit's `h_resizable`
+    /// group (fixed so a sidebar keeps its dragged width when the window
+    /// resizes, while the center panel absorbs the change).
     fn render_body(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let border = cx.theme().border;
         let left_view = self.left_active.and_then(|id| self.resolve(id));
@@ -1820,60 +1702,13 @@ impl Workspace {
         let show_left = left_view.is_some();
         let show_right = right_view.is_some();
 
-        let left_region = if let Some(view) = left_view {
-            div()
-                .h_full()
-                .flex_shrink_0()
-                .w(self.left_width)
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .child(side_region_content(view, border, true))
-                .into_any_element()
-        } else {
-            div().h_full().flex_shrink_0().w(px(0.0)).into_any_element()
+        let left_content = match left_view {
+            Some(view) => side_region_content(view, border, true),
+            None => div().into_any_element(),
         };
-
-        let left_handle = if show_left {
-            div()
-                .id("body-left-resize-handle")
-                .h_full()
-                .w(px(4.0))
-                .flex_shrink_0()
-                .cursor(gpui_kit::CursorStyle::ResizeColumn)
-                .bg(border)
-                .hover(|s| s.bg(cx.theme().primary))
-                .on_mouse_down(MouseButton::Left, cx.listener(Self::start_left_resize))
-                .into_any_element()
-        } else {
-            div().into_any_element()
-        };
-
-        let right_handle = if show_right {
-            div()
-                .id("body-right-resize-handle")
-                .h_full()
-                .w(px(4.0))
-                .flex_shrink_0()
-                .cursor(gpui_kit::CursorStyle::ResizeColumn)
-                .bg(border)
-                .hover(|s| s.bg(cx.theme().primary))
-                .on_mouse_down(MouseButton::Left, cx.listener(Self::start_right_resize))
-                .into_any_element()
-        } else {
-            div().into_any_element()
-        };
-
-        let right_region = if let Some(view) = right_view {
-            div()
-                .h_full()
-                .flex_shrink_0()
-                .w(self.right_width)
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .child(side_region_content(view, border, false))
-                .into_any_element()
-        } else {
-            div().h_full().flex_shrink_0().w(px(0.0)).into_any_element()
+        let right_content = match right_view {
+            Some(view) => side_region_content(view, border, false),
+            None => div().into_any_element(),
         };
 
         let strip = {
@@ -1884,12 +1719,11 @@ impl Workspace {
                 .items_center()
                 .gap_0()
                 .px_0()
-                .w_full()
-                .flex_shrink_0()
-                .bg(cx.theme().tab_bar)
-                .border_b_1()
-                .border_color(border)
-                .overflow_x_scroll();
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_x_scroll()
+                .lock_scroll_axis()
+                .track_scroll(&self.tab_strip_scroll);
             for (ix, panel) in self.tab_panels.iter().enumerate() {
                 let is_active = self.active_tab == Some(ix);
                 let number = panel.read(cx).tab_number();
@@ -1941,6 +1775,7 @@ impl Workspace {
                     .child(
                         div()
                             .id(("close-center-tab", ix))
+                            .flex_shrink_0()
                             .rounded_sm()
                             .hover(|s| {
                                 s.bg(cx.theme().danger)
@@ -1955,7 +1790,17 @@ impl Workspace {
                     );
                 row = row.child(chip);
             }
-            row
+            div()
+                .relative()
+                .w_full()
+                .flex_shrink_0()
+                .flex()
+                .flex_row()
+                .bg(cx.theme().tab_bar)
+                .border_b_1()
+                .border_color(border)
+                .child(row)
+                .child(ScrollableMask::vertical_wheel(&self.tab_strip_scroll))
         };
 
         let body = if let Some(ix) = self.active_tab {
@@ -1964,85 +1809,98 @@ impl Workspace {
             crate::panels::center_tabs::render_empty_center(cx)
         };
 
-        let center = div()
+        let center_content = div()
             .flex()
             .flex_col()
-            .flex_1()
+            .size_full()
             .min_w(px(0.0))
+            .min_h(px(0.0))
             .overflow_hidden()
+            .child(strip)
             .child(
                 div()
-                    .flex()
-                    .flex_col()
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_hidden()
-                    .child(strip)
+                    .child(body),
+            );
+
+        let quick_commands_panel = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .overflow_hidden()
+            .child(self.quick_commands_panel.clone());
+
+        let center = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .min_h(px(0.0))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .overflow_hidden()
-                            .child(body),
+                        v_resizable("workspace-center")
+                            .child(
+                                resizable_panel()
+                                    .size_range(px(120.0)..Pixels::MAX)
+                                    .child(center_content),
+                            )
+                            .child(
+                                resizable_panel()
+                                    .size(self.quick_commands_height)
+                                    .size_range(px(120.0)..px(500.0))
+                                    .fixed()
+                                    .visible(self.show_quick_commands)
+                                    .child(quick_commands_panel),
+                            ),
+                    ),
+            );
+
+        // Wrap in a flex_1 container so the group fills the remaining row
+        // width alongside the two fixed 44px activity bars.
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .child(
+                h_resizable("workspace-body")
+                    .child(
+                        resizable_panel()
+                            .size(self.left_width)
+                            .size_range(px(180.0)..px(560.0))
+                            .fixed()
+                            .visible(show_left)
+                            .child(left_content),
+                    )
+                    .child(
+                        resizable_panel()
+                            .size_range(px(200.0)..Pixels::MAX)
+                            .child(center),
+                    )
+                    .child(
+                        resizable_panel()
+                            .size(self.right_width)
+                            .size_range(px(200.0)..px(500.0))
+                            .fixed()
+                            .visible(show_right)
+                            .child(right_content),
                     ),
             )
-            .when(self.show_quick_commands, |d| {
-                d.child(
-                    div()
-                        .w_full()
-                        .h(self.quick_commands_height)
-                        .flex_shrink_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            // Drag handle: a thin strip at the drawer's top
-                            // edge. Mouse-move/up are handled on the outer
-                            // `Render for Workspace` div (`on_quick_commands_
-                            // drag_move`/`stop_quick_commands_resize`) so the
-                            // drag keeps tracking even if the cursor strays
-                            // off this thin strip mid-drag.
-                            div()
-                                .id("quick-commands-resize-handle")
-                                .w_full()
-                                .h(px(4.0))
-                                .flex_shrink_0()
-                                .cursor(gpui_kit::CursorStyle::ResizeRow)
-                                .bg(border)
-                                .hover(|s| s.bg(cx.theme().primary))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(Self::start_quick_commands_resize),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_h(px(0.0))
-                                .overflow_hidden()
-                                .child(self.quick_commands_panel.clone()),
-                        ),
-                )
-            });
-
-        // Wrap in a flex_1 container so the row fills the remaining row
-        // width alongside the two fixed 44px activity bars.
-        div().flex_1().min_w(px(0.0)).child(
-            div()
-                .flex()
-                .flex_row()
-                .size_full()
-                .child(left_region)
-                .child(left_handle)
-                .child(center)
-                .child(right_handle)
-                .child(right_region),
-        )
     }
 
     /// Bottom status bar: a right-aligned cursor-position readout for the
-    /// focused terminal (blank when nothing is focused). The quick-commands
-    /// toggle lives in the right activity bar (`quick_commands_button`), not
-    /// here.
+    /// focused terminal (blank when nothing is focused), plus the Settings
+    /// and quick-commands shortcuts — Settings on the left (matching the
+    /// left activity bar it used to sit under) and quick-commands on the
+    /// right next to the cursor readout (matching the right activity bar).
     fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let cursor_text = self
             .focused_terminal
@@ -2120,16 +1978,6 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_open_settings_action))
             .on_action(cx.listener(Self::on_zoom_in))
             .on_action(cx.listener(Self::on_zoom_out))
-            // Quick-commands drawer resize: mouse-down starts on the handle
-            // itself (`start_quick_commands_resize`), but move/up are
-            // handled here, at the top level, so the drag keeps tracking
-            // even if the cursor strays off the thin 4px handle strip.
-            .on_mouse_move(cx.listener(Self::on_quick_commands_drag_move))
-            .on_mouse_move(cx.listener(Self::on_left_drag_move))
-            .on_mouse_move(cx.listener(Self::on_right_drag_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::stop_quick_commands_resize))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::stop_left_resize))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::stop_right_resize))
             .child(header)
             .child(
                 div()

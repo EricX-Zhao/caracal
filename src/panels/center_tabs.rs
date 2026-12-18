@@ -90,6 +90,8 @@ pub fn render_tab_chip(
         .flex_row()
         .items_center()
         .gap_1()
+        .flex_shrink_0()
+        .max_w(px(220.0))
         .px_3()
         .py_1()
         .text_sm()
@@ -112,7 +114,14 @@ pub fn render_tab_chip(
         .when(!is_active, |d| {
             d.hover(|s| s.bg(cx.theme().list_hover).text_color(cx.theme().foreground))
         })
-        .child(div().child(label))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(label),
+        )
 }
 
 pub fn render_empty_center(cx: &gpui_kit::App) -> Div {

@@ -14,10 +14,9 @@
 //! 6. Bottom path bar — full path echo.
 //!
 //! The top (file browser) and bottom (transfers) panes are split by a
-//! hand-rolled draggable handle (raw mouse events, not gpui-component's
-//! `v_resizable` — nesting a resizable panel group inside another one's
-//! panel corrupts sibling panels; see `workspace.rs`'s quick-commands
-//! drawer for the same fix applied to a different nesting site).
+//! gpui-kit `v_resizable` group, so the divider carries the standard themed
+//! handle (hairline + hover/drag pill) and clamps resizing to the available
+//! panel height.
 //!
 //! Background transfers (CLAUDE.md §2 + the SshSession refactor): every
 //! download/upload runs as a tokio task spawned by the session thread, so the
@@ -34,15 +33,16 @@ use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::NotificationType;
+use gpui_kit::component::resizable::{resizable_panel, v_resizable};
 use gpui_kit::component::table::{
     Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState,
 };
 use gpui_kit::component::{ActiveTheme, Disableable, IconName, Sizable, WindowExt};
 use gpui_kit::{
-    App, AppContext, AsyncApp, ClipboardItem, Context, CursorStyle, Entity, FocusHandle,
-    Focusable, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, WeakEntity, Window, div, prelude::FluentBuilder, px,
+    App, AppContext, AsyncApp, ClipboardItem, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div,
+    prelude::FluentBuilder, px,
 };
 
 use crate::panels::icons::{AppIcon, icon};
@@ -386,12 +386,9 @@ pub struct SftpPanel {
     transfers: Vec<Transfer>,
     path_input: Option<Entity<InputState>>,
     _path_sub: Option<Subscription>,
-    /// Height of the bottom (transfers) pane; the top (file browser) pane
-    /// fills the rest via `flex_1`.
+    /// Initial height of the bottom (transfers) pane. The live height is
+    /// managed by the panel's `v_resizable` group.
     transfer_pane_height: Pixels,
-    /// `(drag-start mouse Y, drag-start pane height)`, set while dragging the
-    /// handle between the two panes; `None` when not dragging.
-    transfer_pane_drag: Option<(Pixels, Pixels)>,
     /// Inline name-entry row: shown when the user clicks 新建文件 / 新建文件夹.
     pending_op: Option<(PendingOpKind, Entity<InputState>)>,
     /// Default local download directory. Editable in the bottom bar.
@@ -436,7 +433,6 @@ impl SftpPanel {
             path_input: None,
             _path_sub: None,
             transfer_pane_height: px(200.0),
-            transfer_pane_drag: None,
             pending_op: None,
             download_dir,
             show_hidden: false,
@@ -1620,7 +1616,7 @@ impl Render for SftpPanel {
         let top_pane = div()
             .flex()
             .flex_col()
-            .flex_1()
+            .size_full()
             .min_w(px(0.0))
             .min_h(px(0.0))
             .child(title_bar)
@@ -1634,9 +1630,9 @@ impl Render for SftpPanel {
         let bottom_pane = div()
             .flex()
             .flex_col()
-            .h(self.transfer_pane_height)
-            .flex_shrink_0()
+            .size_full()
             .min_w(px(0.0))
+            .min_h(px(0.0))
             .child(transfer_header)
             .child(transfer_body)
             .child(download_dir_bar);
@@ -1647,64 +1643,27 @@ impl Render for SftpPanel {
             .size_full()
             .min_w(px(0.0))
             .overflow_hidden()
-            .on_mouse_move(cx.listener(Self::on_transfer_pane_drag_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::stop_transfer_pane_resize))
-            .child(top_pane)
             .child(
                 div()
-                    .id("sftp-transfer-resize-handle")
-                    .w_full()
-                    .h(px(4.0))
-                    .flex_shrink_0()
-                    .cursor(CursorStyle::ResizeRow)
-                    .bg(cx.theme().border)
-                    .hover(|s| s.bg(cx.theme().primary))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(Self::start_transfer_pane_resize),
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .min_h(px(0.0))
+                    .child(
+                        v_resizable("sftp-panes")
+                            .child(
+                                resizable_panel()
+                                    .size_range(px(120.0)..Pixels::MAX)
+                                    .child(top_pane),
+                            )
+                            .child(
+                                resizable_panel()
+                                    .size(self.transfer_pane_height)
+                                    .size_range(px(80.0)..px(600.0))
+                                    .fixed()
+                                    .child(bottom_pane),
+                            ),
                     ),
             )
-            .child(bottom_pane)
-    }
-}
-
-impl SftpPanel {
-    fn start_transfer_pane_resize(
-        &mut self,
-        ev: &MouseDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.transfer_pane_drag = Some((ev.position.y, self.transfer_pane_height));
-        cx.notify();
-    }
-
-    fn on_transfer_pane_drag_move(
-        &mut self,
-        ev: &MouseMoveEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some((start_y, start_height)) = self.transfer_pane_drag else {
-            return;
-        };
-        let delta = start_y - ev.position.y;
-        let new_height = (start_height + delta).clamp(px(80.0), px(600.0));
-        if new_height != self.transfer_pane_height {
-            self.transfer_pane_height = new_height;
-            cx.notify();
-        }
-    }
-
-    fn stop_transfer_pane_resize(
-        &mut self,
-        _ev: &MouseUpEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.transfer_pane_drag.take().is_some() {
-            cx.notify();
-        }
     }
 }
 
