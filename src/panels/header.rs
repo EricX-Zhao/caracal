@@ -14,9 +14,9 @@
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    App, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, WindowButton, WindowButtonLayout,
-    div, prelude::FluentBuilder, px,
+    App, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    WindowButton, WindowButtonLayout, WindowControlArea, div, prelude::FluentBuilder, px,
 };
 
 use crate::panels::icons::{AppIcon, icon};
@@ -49,22 +49,18 @@ fn or_default_layout(layout: Option<WindowButtonLayout>) -> WindowButtonLayout {
     })
 }
 
-/// Mouse-down handler for the title bar's draggable region (the centered
-/// title, and the empty space around it): a single click starts an
-/// interactive window move; a double-click toggles maximize instead.
-/// `titlebar_double_click` only does anything on macOS — it respects
-/// whatever the user's actual System Settings double-click action is there
-/// (confirmed: only `gpui_macos` overrides the shared no-op default) — so
-/// Linux/Windows get an explicit `zoom_window()` call instead.
-fn drag_or_maximize(ev: &MouseDownEvent, window: &mut Window, _cx: &mut App) {
-    if ev.click_count == 2 {
-        if cfg!(target_os = "macos") {
-            window.titlebar_double_click();
-        } else {
-            window.zoom_window();
-        }
-    } else {
-        window.start_window_move();
+/// Tracks whether a press on the header's draggable region should turn into a
+/// window move once the pointer actually moves. Starting the move on mouse-down
+/// (instead of here, on mouse-move) hands the pointer to the compositor
+/// immediately, which swallows the mouse-up that the control buttons need to
+/// deliver `on_click` — and also breaks a plain click on the title itself.
+struct HeaderDragState {
+    should_move: bool,
+}
+
+impl Render for HeaderDragState {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
     }
 }
 
@@ -78,8 +74,17 @@ fn window_control_button(button: WindowButton, is_maximized: bool, cx: &App) -> 
         WindowButton::Close => (AppIcon::WindowClose, true),
     };
 
+    let control_area = match button {
+        WindowButton::Minimize => WindowControlArea::Min,
+        WindowButton::Maximize => WindowControlArea::Max,
+        WindowButton::Close => WindowControlArea::Close,
+    };
+
     div()
         .id(button.id())
+        .debug_selector(|| format!("header-{}", button.id()))
+        .occlude()
+        .window_control_area(control_area)
         .flex()
         .items_center()
         .justify_center()
@@ -93,10 +98,17 @@ fn window_control_button(button: WindowButton, is_maximized: bool, cx: &App) -> 
             d.hover(|s| s.bg(cx.theme().accent).text_color(cx.theme().foreground))
         })
         .child(icon(icon_name))
-        .on_click(move |_ev, window, _cx| match button {
-            WindowButton::Minimize => window.minimize_window(),
-            WindowButton::Maximize => window.zoom_window(),
-            WindowButton::Close => window.remove_window(),
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .on_click(move |_ev, window, cx| {
+            cx.stop_propagation();
+            match button {
+                WindowButton::Minimize => window.minimize_window(),
+                WindowButton::Maximize => window.zoom_window(),
+                WindowButton::Close => window.remove_window(),
+            }
         })
 }
 
@@ -124,6 +136,7 @@ fn window_control_side(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::AppContext as _;
 
     #[test]
     fn maximize_icon_switches_on_maximized_state() {
@@ -153,81 +166,228 @@ mod tests {
             ]
         );
     }
+
+    struct HeaderHost;
+
+    impl Render for HeaderHost {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            render_header(SharedString::from("Caracal"), window, cx)
+        }
+    }
+
+    /// Press, drift one pixel, release — the way a hand actually clicks.
+    /// With the window move started on mouse-down, the compositor grabbed the
+    /// pointer and the button never received its click.
+    #[test]
+    fn close_button_click_with_drift_closes_the_window() {
+        let mut app = gpui_kit::TestAppContext::single();
+        app.update(gpui_kit::init);
+        let host = app.new(|_| HeaderHost);
+        let window = app.update(|cx| {
+            cx.open_window(gpui_kit::WindowOptions::default(), {
+                let host = host.clone();
+                move |window, cx| {
+                    cx.new(|cx| gpui_kit::component::Root::new(host.clone(), window, cx))
+                }
+            })
+        });
+        let window = app.foreground_executor().block_test(window).unwrap();
+        let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), &app);
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+
+        let at = visual
+            .debug_bounds("header-close")
+            .expect("close button is drawn")
+            .center();
+        let drift = gpui_kit::point(at.x + px(1.0), at.y);
+        visual.simulate_mouse_down(at, MouseButton::Left, gpui_kit::Modifiers::default());
+        visual.simulate_mouse_move(
+            drift,
+            Some(MouseButton::Left),
+            gpui_kit::Modifiers::default(),
+        );
+        visual.simulate_mouse_up(drift, MouseButton::Left, gpui_kit::Modifiers::default());
+        visual.run_until_parked();
+
+        assert!(visual.windows().is_empty(), "close button should close its window");
+    }
 }
 
 /// Build the header row. `active_title` is the focused terminal's title (or
 /// "Caracal" when nothing is focused).
 pub fn render_header(
     active_title: SharedString,
-    window: &Window,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> impl IntoElement + use<> {
     // macOS keeps its native traffic-light buttons (positioned via
     // `TitlebarOptions.traffic_light_position` in `main.rs`) instead of a
     // hand-drawn cluster — that's the platform convention, and gpui_macos
     // already implements the OS-level plumbing for it.
     let is_macos = cfg!(target_os = "macos");
-    let window_controls = if is_macos {
-        None
+    let layout = or_default_layout(cx.button_layout());
+    let drag_state = window.use_state(cx, |_, _| HeaderDragState { should_move: false });
+
+    let left_count = layout.left.iter().flatten().count() as f32;
+    let right_count = layout.right.iter().flatten().count() as f32;
+    // Keep the title truly window-centered regardless of how wide the
+    // left/right control clusters are by reserving the larger side's width
+    // symmetrically.
+    let side_reserve = if is_macos {
+        px(110.0)
     } else {
-        let layout = or_default_layout(cx.button_layout());
-        let is_maximized = window.is_maximized();
-        Some((
-            window_control_side(layout.left, is_maximized, cx).into_any_element(),
-            window_control_side(layout.right, is_maximized, cx).into_any_element(),
-        ))
-    };
-    let (left_controls, right_controls) = match window_controls {
-        Some((l, r)) => (Some(l), Some(r)),
-        None => (None, None),
+        let left_width = left_count * 46.0 + 30.0 + 16.0;
+        let right_width = right_count * 46.0 + 16.0;
+        px(left_width.max(right_width))
     };
 
+    let (left_controls, right_controls) = if is_macos {
+        (None, None)
+    } else {
+        let is_maximized = window.is_maximized();
+        (
+            Some(window_control_side(layout.left, is_maximized, cx).into_any_element()),
+            Some(window_control_side(layout.right, is_maximized, cx).into_any_element()),
+        )
+    };
+
+    let on_drag_down = window.listener_for(
+        &drag_state,
+        |state, ev: &MouseDownEvent, window, _cx| {
+            if ev.click_count == 2 {
+                state.should_move = false;
+                if cfg!(target_os = "macos") {
+                    window.titlebar_double_click();
+                } else {
+                    window.zoom_window();
+                }
+            } else {
+                state.should_move = !window.default_prevented();
+            }
+        },
+    );
+    let on_drag_move = window.listener_for(
+        &drag_state,
+        |state, ev: &MouseMoveEvent, window, cx| {
+            if ev.pressed_button != Some(MouseButton::Left) {
+                state.should_move = false;
+                return;
+            }
+            if state.should_move {
+                state.should_move = false;
+                gpui_kit::base::TextSelection::end(window, cx);
+                cx.stop_active_drag(window);
+                window.start_window_move();
+            }
+        },
+    );
+    let on_drag_up = window.listener_for(
+        &drag_state,
+        |state: &mut HeaderDragState,
+         _: &MouseUpEvent,
+         _: &mut Window,
+         _: &mut Context<HeaderDragState>| {
+            state.should_move = false;
+        },
+    );
+    let on_drag_down_out = window.listener_for(
+        &drag_state,
+        |state: &mut HeaderDragState,
+         _: &MouseDownEvent,
+         _: &mut Window,
+         _: &mut Context<HeaderDragState>| {
+            state.should_move = false;
+        },
+    );
+
     div()
+        .relative()
         .h(px(40.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .px_2()
+        .w_full()
         .bg(cx.theme().muted)
         .border_b_1()
         .border_color(cx.theme().border)
-        // Reserve space for macOS's native traffic-light buttons (rendered
-        // outside this element tree entirely — see `main.rs`'s
-        // `traffic_light_position`), so the brand icon doesn't sit under them.
-        .when(is_macos, |d| d.pl(px(78.0)))
-        .children(left_controls)
-        // Brand mark (no menu — see the module doc comment)
+        // Full-width drag region underneath the overlay row: empty header
+        // space drags the window / double-clicks to maximize, while the
+        // brand/control hitboxes layered above keep their own clicks. The
+        // move starts on mouse-move, not mouse-down (see `HeaderDragState`).
         .child(
             div()
-                .id("header-brand")
-                .flex_shrink_0()
-                .text_color(cx.theme().foreground)
-                .child(icon(AppIcon::Terminal))
-                .tooltip(|window, cx| {
-                    Tooltip::new(SharedString::from(rust_i18n::t!("Header.brand_tooltip")))
-                        .build(window, cx)
-                }),
-        )
-        // Centered active title — also the draggable region: this flex_1
-        // area is mostly empty space around the centered text, so a
-        // mouse-down anywhere in it reads as "drag the window" (or
-        // "double-click to maximize"), matching Zed/VS Code convention. The
-        // brand mark above (and the window-controls cluster added
-        // separately) are deliberately NOT covered by this handler, so their
-        // own clicks are unaffected.
-        .child(
-            div()
-                .id("header-drag-region")
+                .absolute()
+                .inset_0()
                 .flex()
-                .flex_1()
-                .min_w(px(0.0))
                 .items_center()
                 .justify_center()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .on_mouse_down(MouseButton::Left, drag_or_maximize)
-                .child(active_title),
+                .on_mouse_down(MouseButton::Left, on_drag_down)
+                .on_mouse_move(on_drag_move)
+                .on_mouse_up(MouseButton::Left, on_drag_up)
+                .on_mouse_down_out(on_drag_down_out)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .px(side_reserve)
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(
+                            div()
+                                .min_w(px(0.0))
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(active_title),
+                        ),
+                ),
         )
-        .children(right_controls)
+        // Overlay row: left controls + brand on the left, window controls
+        // on the right. Plain divs have no hitbox, so clicks on the empty
+        // middle fall through to the drag region underneath.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .px_2()
+                .when(is_macos, |d| d.pl(px(78.0)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .flex_shrink_0()
+                        .children(left_controls)
+                        // Brand mark (no menu — see the module doc comment)
+                        .child(
+                            div()
+                                .id("header-brand")
+                                .flex_shrink_0()
+                                .text_color(cx.theme().foreground)
+                                .child(icon(AppIcon::Terminal))
+                                .tooltip(|window, cx| {
+                                    Tooltip::new(SharedString::from(rust_i18n::t!(
+                                        "Header.brand_tooltip"
+                                    )))
+                                    .build(window, cx)
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .flex_shrink_0()
+                        .children(right_controls),
+                ),
+        )
 }
